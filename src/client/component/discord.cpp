@@ -104,6 +104,8 @@ static __declspec(noinline) bool seh_get_client_count(int max_clients,
 namespace discord {
 namespace {
 constexpr const char *DISCORD_APP_ID = "967371125573177474";
+// Key of the image uploaded under Rich Presence in the Discord app
+constexpr const char *DISCORD_ICON_KEY = "oh-boiii-icon";
 
 time_t start_time = 0;
 time_t match_time = 0;
@@ -249,9 +251,8 @@ void update_discord() {
       dp.startTimestamp = start_time;
       dp.details = "Black Ops III";
       dp.state = ui_level ? "Main Menu" : "Loading...";
-      dp.largeImageKey = "logo";
+      dp.largeImageKey = DISCORD_ICON_KEY;
       dp.largeImageText = BRAND_NAME;
-      dp.smallImageKey = "sexy";
       Discord_UpdatePresence(&dp);
       return;
     }
@@ -332,14 +333,11 @@ void update_discord() {
     dp.details = details.c_str();
     dp.state = state.c_str();
 
-    const bool known_map = map_names.count(mapname) > 0;
-    dp.largeImageKey = known_map ? mapname.c_str() : "logo";
+    dp.largeImageKey = DISCORD_ICON_KEY;
 
     std::string large_text =
         std::string(get_mode_name(is_mp, is_zm, is_cp)) + " - " + display_map;
     dp.largeImageText = large_text.c_str();
-    dp.smallImageKey = "logo";
-    dp.smallImageText = BRAND_NAME;
 
     int max_clients = 0;
     try {
