@@ -16,6 +16,9 @@ jobs:
   build:
     name: Build Release
     runs-on: windows-2025
+    env:
+      LLVM_VERSION: 23.1.7
+      LLVM_SHA256: 3e54d03209f260e806a303304766ce1c8451b931f846fbfb94938416c632eac0
     steps:
       - name: Check out files
         uses: actions/checkout@v5
@@ -23,10 +26,19 @@ jobs:
           submodules: true
           fetch-depth: 0
 
+      # Taken straight from LLVM's own release, since the setup actions and
+      # Chocolatey do not carry the version the client needs
       - name: Set up LLVM
-        uses: ZhongRuoyu/setup-llvm@v0
-        with:
-          llvm-version: 23.1.7
+        shell: bash
+        run: |
+          name="clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc"
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/llvm.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
+          echo "$LLVM_SHA256 *$RUNNER_TEMP/llvm.tar.xz" | sha256sum -c -
+          7z x -so "$RUNNER_TEMP/llvm.tar.xz" |
+            7z x -si -ttar -y -o"$RUNNER_TEMP" "$name/bin" "$name/lib/clang" > /dev/null
+          rm "$RUNNER_TEMP/llvm.tar.xz"
+          cygpath -w "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
 
       - name: Install premake5
         uses: Jarod42/install-premake5@v7

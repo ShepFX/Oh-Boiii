@@ -907,8 +907,8 @@ void show_fatal_error(const std::string &message) {
     utils::thread::suspend_other_threads();
     show_mouse_cursor();
     if (ask_restart(error_help::strip_colors(message) +
-                        "\n\nIf this keeps happening, please report it on "
-                        BRAND_ISSUES_URL,
+                        "\n\nIf this keeps happening, please report it "
+                        "on " BRAND_ISSUES_URL,
                     L"The game hit an error and has to close.")) {
       restart_game();
     }
