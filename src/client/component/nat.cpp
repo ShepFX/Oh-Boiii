@@ -515,7 +515,7 @@ void join_lobby(const game::net::netadr_t &host,
 
   if (!workshop::check_valid_mod_id(mod, {}) ||
       (target == game::lobby::LobbyType::GAME && !map.empty() &&
-       !workshop::check_valid_usermap_id(map, usermap, usermap, {}))) {
+       !workshop::check_valid_usermap_id(map, usermap, usermap))) {
     game_join_fallback = {};
     if (joining.friend_id) {
       friends::remember_browser_route(joining.friend_id, FRIEND_REJOIN_ROUTE);

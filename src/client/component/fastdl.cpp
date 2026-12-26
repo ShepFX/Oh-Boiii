@@ -11,6 +11,7 @@
 #include "workshop/workshop.hpp"
 
 #include <fastdl/downloader.hpp>
+#include <game/impl/ugc/ugc.hpp>
 #include <game/utils.hpp>
 #include <utils/string.hpp>
 
