@@ -44,20 +44,20 @@ game::EngineDependentDvar workshop_retry_attempts;
 utils::hook::detour CL_SetupForNewServerMap_hook;
 
 inline constexpr std::pair<frozen::string, frozen::string> DLC_LINK_ARRAY[] = {
-    {"zm_zod", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_castle", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_island", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_stalingrad", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_genesis", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_cosmodrome", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_theater", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_moon", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_prototype", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_tomb", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_temple", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_sumpf", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_factory", "https://forum.ezz.lol/topic/6/bo3-dlc"},
-    {"zm_asylum", "https://forum.ezz.lol/topic/6/bo3-dlc"}};
+    {"zm_zod", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_castle", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_island", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_stalingrad", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_genesis", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_cosmodrome", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_theater", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_moon", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_prototype", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_tomb", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_temple", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_sumpf", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_factory", "https://store.steampowered.com/dlc/311210/"},
+    {"zm_asylum", "https://store.steampowered.com/dlc/311210/"}};
 inline constexpr frozen::unordered_map<frozen::string, frozen::string,
                                        std::size(DLC_LINK_ARRAY)>
     DLC_LINKS = frozen::make_unordered_map(DLC_LINK_ARRAY);
@@ -89,7 +89,7 @@ void dlc_popup_thread_func() {
             game::ui::UI_OpenErrorPopupWithMessage(
                 game::LOCAL_CLIENT_0, game::errorCode::UI,
                 utils::string::va(
-                    "Missing DLC map: %s\n\nOpening download page...\n%s",
+                    "Missing DLC map: %s\n\nOpening its Steam page...\n%s",
                     map_copy.c_str(), link));
           },
           scheduler::pipeline::main);

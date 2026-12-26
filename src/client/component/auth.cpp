@@ -84,6 +84,8 @@ std::string get_key_entropy(game::ControllerIndex_t controllerIndex) {
     entropy.resize(32);
     utils::cryptography::random::get_data(entropy.data(), entropy.size());
   } else {
+    // These names decide the player's ID, so changing them would lose their
+    // stats and friends
     entropy.append(game::alias() ? "ezz-boiii-auth-alias-v2"
                                  : "ezz-boiii-auth-v2");
   }

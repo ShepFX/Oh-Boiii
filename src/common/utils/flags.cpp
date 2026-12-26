@@ -138,11 +138,7 @@ int32_t parse_flags(int argc, char *argv[]) {
       .default_value(false)
       .implicit_value(true);
   program.add_argument("-noupdate", "--noupdate")
-      .help("Disable automatic updates (not recommended)")
-      .default_value(false)
-      .implicit_value(true);
-  program.add_argument("-update", "--update")
-      .help("Force enable updates (including host binary in debug builds)")
+      .help("Does nothing. Accepted so existing server scripts keep working")
       .default_value(false)
       .implicit_value(true);
   program.add_argument("-norelaunch", "--norelaunch")
@@ -170,7 +166,7 @@ int32_t parse_flags(int argc, char *argv[]) {
       .default_value(false)
       .implicit_value(true);
   program.add_argument("-nobranding", "--nobranding")
-      .help("Disable EZZ watermark and console prefix")
+      .help("Disable the watermark and console prefix")
       .default_value(false)
       .implicit_value(true);
   program.add_argument("-noratelimit", "--noratelimit")

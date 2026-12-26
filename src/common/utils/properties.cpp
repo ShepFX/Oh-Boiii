@@ -8,6 +8,8 @@
 
 #include "io.hpp"
 
+#include <brand.hpp>
+
 #include <windows.h>
 
 #include <gsl-lite/gsl-lite.hpp>
@@ -113,7 +115,8 @@ const std::filesystem::path &get_appdata_path() {
       throw std::runtime_error("Failed to read APPDATA path!");
     }
 
-    const std::filesystem::path result = std::filesystem::path(path) / "boiii";
+    const std::filesystem::path result =
+        std::filesystem::path(path) / BRAND_FILE_NAME;
     CoTaskMemFree(path);
     return result;
   }();

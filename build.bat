@@ -14,7 +14,7 @@ set "exit_code=%errorlevel%"
 echo.
 if "%exit_code%"=="0" (
   echo Build completed successfully.
-  echo Output: build\bin\x64\Release\boiii.exe
+  echo Output: build\bin\x64\Release\shep-bo3.exe
 ) else (
   echo Build failed with exit code %exit_code%.
 )

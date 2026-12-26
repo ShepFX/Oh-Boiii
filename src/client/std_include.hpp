@@ -101,6 +101,8 @@ inline constexpr auto BINARY_PAYLOAD_SIZE = 0x14000000;
 
 #include <udis86.h> // IWYU pragma: export
 
+#include <brand.hpp> // IWYU pragma: export
+
 #include <macros/macros.hpp>   // IWYU pragma: export
 #include <structs/structs.hpp> // IWYU pragma: export
 

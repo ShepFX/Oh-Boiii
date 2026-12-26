@@ -3,7 +3,7 @@
   <head>
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-    <title>BOIII</title>
+    <title>Shep BO3</title>
     <link rel="stylesheet" href="main.css" />
   </head>
 
@@ -224,7 +224,7 @@
                 <div
                   class="launch-option-card"
                   data-option="nouiscripts"
-                  title="Disable the EZZ custom UI scripts, so the game uses its own menus (or a mod's)"
+                  title="Disable the client's custom UI scripts, so the game uses its own menus (or a mod's)"
                 >
                   <span class="launch-option-dot"></span
                   ><span class="launch-option-name">No Custom UI</span>
@@ -250,10 +250,10 @@
           </div>
           <div class="home-panel">
             <h1>
-              <span class="title-white title-big">E</span
-              ><span class="title-white">ZZ</span>
+              <span class="title-white title-big">S</span
+              ><span class="title-white">HEP</span>
               <span class="title-gap"></span>
-              <span class="title-orange">BOIII</span>
+              <span class="title-orange">BO3</span>
             </h1>
             <p class="description">
               Call of Duty: Black Ops 3 enhanced with our modifications.
@@ -261,7 +261,7 @@
               improved stability and additional features.
             </p>
             <div class="home-badges" aria-label="Launcher features">
-              <span>Auto updates</span>
+              <span>Seamless FastDL</span>
               <span>Workshop ready</span>
               <span>Community client</span>
             </div>
@@ -270,29 +270,6 @@
                 <button type="button" class="btn-play-large" id="playBtn">
                   &#9654; PLAY
                 </button>
-                <div class="version-selector-wrap">
-                  <span class="version-selector-label">Version:</span>
-                  <div class="version-selector-container" id="versionDropdown">
-                    <button
-                      type="button"
-                      class="version-selector-display"
-                      id="verDropDisplay"
-                    >
-                      <span class="version-selector-text" id="verDropText"
-                        >Latest (Auto-update)</span
-                      >
-                      <span class="version-selector-arrow">&#9660;</span>
-                    </button>
-                    <div class="version-selector-options" id="versionOptions">
-                      <div
-                        class="version-selector-option selected"
-                        data-value="latest"
-                      >
-                        Latest (Auto-update)
-                      </div>
-                    </div>
-                  </div>
-                </div>
               </div>
               <div class="player-section">
                 <div class="player-label">Player Name</div>
@@ -313,20 +290,14 @@
               <div class="action-buttons">
                 <button
                   type="button"
-                  class="btn btn-discord"
-                  id="discordBtn"
+                  class="btn"
                   onclick="
-                    window.getExternal().openUrl('https://discord.gg/ezz')
+                    window
+                      .getExternal()
+                      .openUrl('https://github.com/ShepFX/shep-bo3')
                   "
                 >
-                  Discord
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-forum"
-                  onclick="window.getExternal().openUrl('https://ezz.lol')"
-                >
-                  Forum
+                  GitHub
                 </button>
                 <button type="button" class="btn" id="manageInstallBtn">
                   Manage
@@ -688,16 +659,16 @@
             <div class="page-header">
               <h2 class="page-title">Friends</h2>
               <p class="page-sub">
-                Manage your friends list. Add friends by their BOIII Friend Code
-                to see them here.
+                Manage your friends list. Add friends by their Friend Code to
+                see them here.
               </p>
             </div>
 
             <div class="friend-identity-card">
               <div>
-                <div class="friends-add-label">Your BOIII Friend Code</div>
+                <div class="friends-add-label">Your Friend Code</div>
                 <div class="friend-identity-name" id="friendIdentityName">
-                  Your BOIII identity
+                  Your identity
                 </div>
                 <div class="friend-identity-code" id="friendIdentityCode">
                   Unavailable
@@ -711,7 +682,7 @@
             <div class="friends-add-card">
               <div class="friends-add-label">Add Friend</div>
               <p class="friends-add-sub">
-                Enter a display name and BOIII Friend Code to add a friend
+                Enter a display name and Friend Code to add a friend
               </p>
               <div class="friends-add-row">
                 <input
@@ -724,7 +695,7 @@
                 <input
                   type="text"
                   id="friendCodeInput"
-                  placeholder="BOIII Friend Code"
+                  placeholder="Friend Code"
                   autocomplete="off"
                   maxlength="20"
                 />
@@ -824,23 +795,6 @@
                       class="settings-toggle active"
                       id="settingsCloseLauncher"
                       data-setting="closeLauncher"
-                    ></button>
-                  </div>
-                  <div class="settings-row">
-                    <div>
-                      <div class="settings-row-label">
-                        Check for updates on launch
-                      </div>
-                      <div class="settings-row-desc">
-                        Automatically check for client updates when the launcher
-                        opens
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      class="settings-toggle active"
-                      id="settingsAutoUpdate"
-                      data-setting="autoUpdate"
                     ></button>
                   </div>
                   <div class="settings-row">
@@ -991,19 +945,14 @@
                   <div class="settings-links-row">
                     <button
                       type="button"
-                      class="btn btn-discord"
+                      class="btn"
                       onclick="
-                        window.getExternal().openUrl('https://discord.gg/ezz')
+                        window
+                          .getExternal()
+                          .openUrl('https://github.com/ShepFX/shep-bo3')
                       "
                     >
-                      Discord
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-forum"
-                      onclick="window.getExternal().openUrl('https://ezz.lol')"
-                    >
-                      Forum
+                      GitHub
                     </button>
                     <button
                       type="button"
@@ -1024,7 +973,7 @@
                 <div class="settings-section">
                   <div class="settings-section-title">About</div>
                   <div class="settings-about">
-                    <div class="settings-about-name">EZZ BOIII</div>
+                    <div class="settings-about-name">Shep BO3</div>
                     <div class="settings-about-ver" id="settingsVersion">
                       v1.0.0
                     </div>
@@ -2804,9 +2753,9 @@
                         Previous BlackOps3.exe
                       </div>
                       <div class="settings-row-desc" style="margin-top: 4px">
-                        BOIII does not work with the latest Steam update. If you
-                        downloaded the latest update through Steam, use the
-                        button below to get the previous BlackOps3.exe and
+                        This client does not work with the latest Steam update.
+                        If you downloaded the latest update through Steam, use
+                        the button below to get the previous BlackOps3.exe and
                         replace the one in your game directory.
                       </div>
                     </div>
@@ -3361,7 +3310,7 @@
         </div>
         <div class="popup-content">
           <div class="credits-section">
-            <div class="credits-label">Maintainers</div>
+            <div class="credits-label">Built on boiii by</div>
             <div class="maintainers-list">
               <div
                 class="maintainer-card"

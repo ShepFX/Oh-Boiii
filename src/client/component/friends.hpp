@@ -55,7 +55,7 @@ bool connect_to_friend(uint64_t steam_id);
 void refresh_presence();
 void notify_presence_changed();
 
-// Live routes discovered through the configured Ezz master servers.
+// Live routes discovered through the configured master servers.
 void reset_master_presence();
 void clear_master_presence(uint64_t steam_id);
 void set_closed_presence(uint64_t steam_id);

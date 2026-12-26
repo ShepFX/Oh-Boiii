@@ -1,5 +1,7 @@
 #include "http.hpp"
 
+#include <brand.hpp>
+
 #include <curl/curl.h>
 #include <gsl-lite/gsl-lite.hpp>
 
@@ -123,7 +125,7 @@ std::optional<std::string> get_data(const std::string_view &url,
   curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &helper);
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-  curl_easy_setopt(curl, CURLOPT_USERAGENT, "ezz-updater/1.0");
+  curl_easy_setopt(curl, CURLOPT_USERAGENT, BRAND_FILE_NAME "/1.0");
   curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
@@ -186,7 +188,7 @@ std::optional<std::string> post_data(const std::string_view &url,
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buffer);
   curl_easy_setopt(curl, CURLOPT_TIMEOUT, static_cast<long>(timeout_sec));
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-  curl_easy_setopt(curl, CURLOPT_USERAGENT, "ezz-updater/1.0");
+  curl_easy_setopt(curl, CURLOPT_USERAGENT, BRAND_FILE_NAME "/1.0");
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, header_list);
@@ -231,7 +233,7 @@ int get_data_stream(const std::string_view &url, const headers &headers,
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, header_list);
   curl_easy_setopt(curl, CURLOPT_URL, url.data());
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-  curl_easy_setopt(curl, CURLOPT_USERAGENT, "ezz-updater/1.0");
+  curl_easy_setopt(curl, CURLOPT_USERAGENT, BRAND_FILE_NAME "/1.0");
   curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);

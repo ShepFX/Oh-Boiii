@@ -34,7 +34,7 @@ COMPILECOMMANDS=0
 EXEC_ARBITRARY=0
 EXEC_ARGS=()
 NUM_THREADS="$(num_threads)"
-BOIII_EXE="boiii.exe"
+BOIII_EXE="shep-bo3.exe"
 TLS_DLL="tlsdll.dll"
 VERBOSE=0
 
