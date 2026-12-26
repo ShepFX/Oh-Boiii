@@ -103,7 +103,7 @@ static __declspec(noinline) bool seh_get_client_count(int max_clients,
 
 namespace discord {
 namespace {
-constexpr const char *DISCORD_APP_ID = "967371125573177474";
+constexpr const char *DISCORD_APP_ID = "1184520303230066698";
 // Key of the image uploaded under Rich Presence in the Discord app
 constexpr const char *DISCORD_ICON_KEY = "oh-boiii-icon";
 
