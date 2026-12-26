@@ -445,7 +445,7 @@ newaction({
 
 dependencies.load()
 
-workspace("shep-bo3")
+workspace("oh-boiii")
 
 filter("action:vs*")
 toolset("msc-clangcl")
@@ -760,7 +760,7 @@ filter({ "toolset: msc*" })
 buildoptions({ "-Qunused-arguments" })
 filter({})
 
-targetname("shep-bo3")
+targetname("oh-boiii")
 
 pchheader("std_include.hpp")
 pchsource("src/client/std_include.cpp")

@@ -1,4 +1,4 @@
-# Shep BO3: Call of Duty® Black Ops III Client
+# Oh-Boiii: Call of Duty® Black Ops III Client
 
 A client and dedicated server for Call of Duty: Black Ops III, based on
 [boiii-free](https://github.com/Ezz-lol/boiii-free).
@@ -29,7 +29,7 @@ A client and dedicated server for Call of Duty: Black Ops III, based on
 
 ## About
 
-Shep BO3 is a free modification for Call of Duty: Black Ops III that enhances
+Oh-Boiii is a free modification for Call of Duty: Black Ops III that enhances
 the multiplayer and zombies experience.
 
 **Key Features:**
@@ -47,8 +47,8 @@ the multiplayer and zombies experience.
 ## Client Download
 
 Every push is built by GitHub Actions. Open the latest **Build** run on the
-[Actions page](https://github.com/ShepFX/shep-bo3/actions) and download the
-`client` artifact, which has `shep-bo3.exe` in it.
+[Actions page](https://github.com/ShepFX/Oh-Boiii/actions) and download the
+`client` artifact, which has `oh-boiii.exe` in it.
 
 ---
 
@@ -63,9 +63,9 @@ Every push is built by GitHub Actions. Open the latest **Build** run on the
 
 ## Install Instructions
 
-1. **Download** `shep-bo3.exe`, see [Client Download](#client-download)
+1. **Download** `oh-boiii.exe`, see [Client Download](#client-download)
 2. **Place** the executable in your Call of Duty: Black Ops III game directory
-3. **Run** `shep-bo3.exe`
+3. **Run** `oh-boiii.exe`
 4. **Play!** 🎮
 
 > [!TIP]
@@ -205,7 +205,7 @@ Launch BOIII with these arguments for extra features:
 **Example:**
 
 ```bash
-shep-bo3.exe -nointro -console -unsafe-lua
+oh-boiii.exe -nointro -console -unsafe-lua
 ```
 
 > [!WARNING]
@@ -251,7 +251,7 @@ and overall preferred approach.
 
 1. **Download** BO3 Unranked Dedicated Server from Steam (Tools section)
 
-2. **Add `shep-bo3.exe`** to your server directory
+2. **Add `oh-boiii.exe`** to your server directory
 
 3. **Configure server settings:**
    - Edit `zone/dedicated.cfg`
@@ -266,7 +266,7 @@ and overall preferred approach.
 5. **Launch server:**
 
    ```bash
-   shep-bo3.exe -dedicated
+   oh-boiii.exe -dedicated
    ```
 
 6. **Monitor** the console for any errors
@@ -397,8 +397,8 @@ Want to build the client yourself? Here's how! 🔨
 1. **Clone the repository:**
 
    ```bash
-   git clone https://github.com/ShepFX/shep-bo3.git
-   cd shep-bo3
+   git clone https://github.com/ShepFX/Oh-Boiii.git
+   cd Oh-Boiii
    ```
 
 2. **Generate project files:**
@@ -415,7 +415,7 @@ Want to build the client yourself? Here's how! 🔨
    the build result.
 
 3. **Open in Visual Studio:**
-   - Open `build/shep-bo3.sln`
+   - Open `build/oh-boiii.sln`
    - Set configuration to `Release` and platform to `x64`
    - Build the solution (Ctrl+Shift+B)
 

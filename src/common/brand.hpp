@@ -1,11 +1,11 @@
 #pragma once
 
 // The client's name and links. Change them here rather than where they're used.
-#define BRAND_NAME "Shep BO3"
-#define BRAND_SHORT_NAME "SHEP"
+#define BRAND_NAME "Oh-Boiii"
+#define BRAND_SHORT_NAME "OH-BOIII"
 // Used for the exe and the folder in %LOCALAPPDATA%
-#define BRAND_FILE_NAME "shep-bo3"
-#define BRAND_URL "https://github.com/ShepFX/shep-bo3"
+#define BRAND_FILE_NAME "oh-boiii"
+#define BRAND_URL "https://github.com/ShepFX/Oh-Boiii"
 #define BRAND_ISSUES_URL BRAND_URL "/issues"
 
 #define BRAND_WIDEN_IMPL(text) L##text

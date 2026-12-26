@@ -1,6 +1,6 @@
 {
-  "name": "shep-bo3",
-  "repository": "git@github.com:ShepFX/shep-bo3",
+  "name": "oh-boiii",
+  "repository": "git@github.com:ShepFX/Oh-Boiii",
   "devDependencies": {
     "prettier": "3.9.6",
     "prettier-plugin-toml": "2.0.6"
