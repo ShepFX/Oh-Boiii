@@ -1,0 +1,55 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Release
+    runs-on: windows-2025
+    steps:
+      - name: Check out files
+        uses: actions/checkout@v5
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: Set up LLVM
+        uses: ZhongRuoyu/setup-llvm@v0
+        with:
+          llvm-version: 23
+
+      - name: Install premake5
+        uses: Jarod42/install-premake5@v7
+        with:
+          msdev: vs2026
+          ref: v5.0.0
+
+      - name: Generate project files
+        run: premake5 ninja
+
+      - name: Build
+        run: ninja Release_x64 -Cbuild
+
+      - name: Upload client
+        uses: actions/upload-artifact@v4
+        with:
+          name: client
+          if-no-files-found: error
+          path: |
+            build/bin/x64/Release/*.exe
+
+      - name: Upload symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols
+          path: build/bin/x64/Release/*.pdb
