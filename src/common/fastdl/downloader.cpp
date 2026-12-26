@@ -1,0 +1,625 @@
+#include "downloader.hpp"
+
+#include <brand.hpp>
+#include <utils/http_file_server.hpp>
+#include <utils/string.hpp>
+
+#include <curl/curl.h>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <format>
+#include <fstream>
+
+namespace fastdl {
+namespace {
+using namespace std::chrono_literals;
+
+constexpr size_t MAX_MANIFEST_SIZE = 4 * 1024 * 1024;
+constexpr uint64_t SPARE_DISK_SPACE = 256ull * 1024 * 1024;
+constexpr int MAX_FAILURES_IN_A_ROW = 8;
+constexpr std::chrono::minutes MAX_WAIT_FOR_SERVER{15};
+constexpr std::chrono::hours MAX_STAGED_AGE{24 * 14};
+constexpr long HTTP_OK = 200;
+constexpr long HTTP_PARTIAL = 206;
+constexpr long HTTP_RANGE_NOT_SATISFIABLE = 416;
+constexpr long HTTP_UNAVAILABLE = 503;
+
+struct cancelled {};
+
+struct failure {
+  std::string message;
+};
+
+void sleep(const std::chrono::milliseconds time, const std::stop_token &stop) {
+  std::mutex mutex;
+  std::condition_variable_any wake;
+  std::unique_lock lock(mutex);
+  wake.wait_for(lock, stop, time, [] { return false; });
+  if (stop.stop_requested()) {
+    throw cancelled{};
+  }
+}
+
+std::string to_utf8(const std::filesystem::path &path) {
+  const std::u8string text = path.generic_u8string();
+  return {text.begin(), text.end()};
+}
+
+struct response {
+  bool completed{};
+  bool rejected_by_sink{};
+  long status{};
+  std::chrono::seconds retry_after{};
+};
+
+// One connection that's reused for all files
+class http_session {
+public:
+  // Gets the status and a piece of the body. Returning false ends the transfer.
+  using sink = std::function<bool(long status, std::string_view data)>;
+
+  explicit http_session(const std::stop_token &stop)
+      : stop_(stop), curl_(curl_easy_init()) {
+    if (!this->curl_) {
+      throw failure{"Could not start the download."};
+    }
+  }
+  ~http_session() { curl_easy_cleanup(this->curl_); }
+
+  http_session(http_session &&) = delete;
+  http_session(const http_session &) = delete;
+  http_session &operator=(http_session &&) = delete;
+  http_session &operator=(const http_session &) = delete;
+
+  response get(const std::string &url, const uint64_t offset,
+               const sink &on_data) {
+    transfer current{this, &on_data, false};
+
+    // Keeps the connection open
+    curl_easy_reset(this->curl_);
+    curl_easy_setopt(this->curl_, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(this->curl_, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(this->curl_, CURLOPT_USERAGENT, BRAND_FILE_NAME "/1.0");
+    curl_easy_setopt(this->curl_, CURLOPT_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(this->curl_, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(this->curl_, CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(this->curl_, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(this->curl_, CURLOPT_CONNECTTIMEOUT, 5L);
+    curl_easy_setopt(this->curl_, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(this->curl_, CURLOPT_LOW_SPEED_TIME, 30L);
+    curl_easy_setopt(this->curl_, CURLOPT_WRITEFUNCTION, on_write);
+    curl_easy_setopt(this->curl_, CURLOPT_WRITEDATA, &current);
+    curl_easy_setopt(this->curl_, CURLOPT_XFERINFOFUNCTION, on_progress);
+    curl_easy_setopt(this->curl_, CURLOPT_XFERINFODATA, &current);
+    curl_easy_setopt(this->curl_, CURLOPT_NOPROGRESS, 0L);
+    if (offset > 0) {
+      curl_easy_setopt(this->curl_, CURLOPT_RANGE,
+                       (std::to_string(offset) + "-").c_str());
+    }
+
+    const CURLcode code = curl_easy_perform(this->curl_);
+    if (this->stop_.stop_requested()) {
+      throw cancelled{};
+    }
+
+    response result{};
+    result.completed = code == CURLE_OK;
+    result.rejected_by_sink = current.rejected;
+    curl_easy_getinfo(this->curl_, CURLINFO_RESPONSE_CODE, &result.status);
+    curl_off_t retry_after = 0;
+    curl_easy_getinfo(this->curl_, CURLINFO_RETRY_AFTER, &retry_after);
+    result.retry_after = std::chrono::seconds(retry_after);
+    return result;
+  }
+
+private:
+  struct transfer {
+    http_session *session{};
+    const sink *on_data{};
+    bool rejected{};
+  };
+
+  static size_t on_write(char *data, const size_t size, const size_t count,
+                         void *user) {
+    transfer &current = *static_cast<transfer *>(user);
+    long status = 0;
+    curl_easy_getinfo(current.session->curl_, CURLINFO_RESPONSE_CODE, &status);
+    if (!(*current.on_data)(status, {data, size * count})) {
+      current.rejected = true;
+      return 0;
+    }
+    return size * count;
+  }
+
+  static int on_progress(void *user, curl_off_t, curl_off_t, curl_off_t,
+                         curl_off_t) {
+    return static_cast<transfer *>(user)->session->stop_.stop_requested() ? 1
+                                                                          : 0;
+  }
+
+  std::stop_token stop_;
+  CURL *curl_{};
+};
+
+struct pending_file {
+  const content_file *file{};
+  std::string url;
+  std::filesystem::path target;
+  // Set when another folder already has this file
+  std::filesystem::path local_copy;
+};
+
+class content_download {
+public:
+  content_download(const download_request &request, const std::stop_token &stop)
+      : request_(request), stop_(stop), http_(stop) {}
+
+  std::vector<item_result> run() {
+    std::vector<item_result> results(this->request_.items.size());
+    std::vector<source> sources(this->request_.items.size());
+    for (size_t i = 0; i < results.size(); ++i) {
+      if (std::optional<source> found =
+              this->find_source(this->request_.items[i])) {
+        sources[i] = std::move(*found);
+        results[i].available = true;
+      }
+    }
+
+    this->start_checking(sources);
+    std::vector<std::vector<pending_file>> pending(results.size());
+    for (size_t i = 0; i < results.size(); ++i) {
+      if (results[i].available) {
+        pending[i] =
+            this->compare(this->request_.items[i], sources[i], results[i]);
+      }
+    }
+
+    std::vector<pending_file> all;
+    for (const std::vector<pending_file> &files : pending) {
+      all.insert(all.end(), files.begin(), files.end());
+    }
+    if (all.empty()) {
+      return results;
+    }
+
+    for (const pending_file &entry : all) {
+      ++this->uses_[entry.file->sha1];
+    }
+    this->confirm_libraries(all);
+    this->fetch(all);
+    for (size_t i = 0; i < results.size(); ++i) {
+      if (!pending[i].empty()) {
+        this->install(pending[i], results[i].folder);
+        results[i].changed = true;
+      }
+    }
+
+    std::error_code ec;
+    // Only if it's empty
+    std::filesystem::remove(this->request_.staging, ec);
+    return results;
+  }
+
+private:
+  struct source {
+    std::string url;
+    std::vector<content_file> files;
+  };
+
+  const download_request &request_;
+  std::stop_token stop_;
+  http_session http_;
+  download_progress progress_;
+  // How many files still have to be installed from each staged one
+  std::unordered_map<std::string, size_t> uses_;
+
+  void report() const {
+    if (this->request_.report) {
+      this->request_.report(this->progress_);
+    }
+  }
+
+  void report(const download_phase phase) {
+    this->progress_ = {.phase = phase};
+    this->report();
+  }
+
+  std::optional<source> find_source(const content_item &item) {
+    this->report(download_phase::connecting);
+    for (const std::string &base : this->request_.base_urls) {
+      const std::string url =
+          base + "/" + utils::http::encode_path(item.remote_path);
+      if (std::optional<std::vector<content_file>> files =
+              this->get_manifest(url + "/manifest.json")) {
+        return source{url, std::move(*files)};
+      }
+    }
+    return std::nullopt;
+  }
+
+  std::optional<std::vector<content_file>>
+  get_manifest(const std::string &url) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + MAX_WAIT_FOR_SERVER;
+    int failures = 0;
+    while (true) {
+      std::string json;
+      const response answer =
+          this->http_.get(url, 0, [&json](long, const std::string_view data) {
+            json.append(data);
+            return json.size() <= MAX_MANIFEST_SIZE;
+          });
+      if (answer.completed && answer.status == HTTP_OK) {
+        return read_manifest(json);
+      }
+      if (answer.completed && answer.status == HTTP_UNAVAILABLE &&
+          std::chrono::steady_clock::now() < deadline) {
+        this->report(download_phase::waiting);
+        sleep(std::clamp<std::chrono::seconds>(answer.retry_after, 2s, 30s),
+              this->stop_);
+        continue;
+      }
+      // A connection that broke half way deserves another try, one that could
+      // not be made is most likely blocked
+      if (!answer.completed && answer.status != 0 && ++failures < 3) {
+        sleep(1s, this->stop_);
+        continue;
+      }
+      return std::nullopt;
+    }
+  }
+
+  void start_checking(const std::vector<source> &sources) {
+    this->report(download_phase::checking);
+    for (const source &item : sources) {
+      for (const content_file &file : item.files) {
+        this->progress_.bytes_total += file.size;
+      }
+    }
+    this->report();
+  }
+
+  bool matches(const std::filesystem::path &path, const content_file &file) {
+    std::error_code ec;
+    if (std::filesystem::file_size(path, ec) != file.size || ec) {
+      return false;
+    }
+    const uint64_t done = this->progress_.bytes_done;
+    const std::string sha1 =
+        this->request_.hashes->get(path, this->stop_, [&](const uint64_t size) {
+          this->progress_.bytes_done += size;
+          this->report();
+        });
+    this->progress_.bytes_done =
+        std::min(done + file.size, this->progress_.bytes_total);
+    if (this->stop_.stop_requested()) {
+      throw cancelled{};
+    }
+    return sha1 == file.sha1;
+  }
+
+  bool has_all_sizes(const std::filesystem::path &folder, const source &from) {
+    return std::ranges::all_of(from.files, [&](const content_file &file) {
+      std::error_code ec;
+      const uintmax_t size =
+          std::filesystem::file_size(find_file(folder, file.name), ec);
+      return !ec && size == file.size;
+    });
+  }
+
+  std::vector<pending_file> compare(const content_item &item,
+                                    const source &from, item_result &result) {
+    for (const std::filesystem::path &folder : item.existing) {
+      if (this->has_all_sizes(folder, from) &&
+          std::ranges::all_of(from.files, [&](const content_file &file) {
+            return this->matches(find_file(folder, file.name), file);
+          })) {
+        result.folder = folder;
+        return {};
+      }
+    }
+
+    result.folder = item.target;
+    std::vector<pending_file> pending;
+    for (const content_file &file : from.files) {
+      const std::filesystem::path target =
+          item.target / std::u8string(file.name.begin(), file.name.end());
+      if (this->matches(target, file)) {
+        continue;
+      }
+      pending_file entry{
+          .file = &file,
+          .url = from.url + "/" + utils::http::encode_path(file.name),
+          .target = target,
+          .local_copy = {},
+      };
+      for (const std::filesystem::path &folder : item.existing) {
+        const std::filesystem::path other = find_file(folder, file.name);
+        if (other != target && this->matches(other, file)) {
+          entry.local_copy = other;
+          break;
+        }
+      }
+      pending.push_back(std::move(entry));
+    }
+
+    // The game takes a folder with a workshop.json for complete
+    std::ranges::stable_partition(pending, [](const pending_file &entry) {
+      return !entry.file->name.ends_with("workshop.json");
+    });
+    return pending;
+  }
+
+  void confirm_libraries(const std::vector<pending_file> &files) {
+    std::vector<std::string> libraries;
+    for (const pending_file &entry : files) {
+      if (is_library(entry.file->name)) {
+        libraries.push_back(entry.file->name);
+      }
+    }
+    if (!libraries.empty() && (!this->request_.allow_libraries ||
+                               !this->request_.allow_libraries(libraries))) {
+      throw cancelled{};
+    }
+  }
+
+  std::filesystem::path staged_path(const content_file &file) const {
+    return this->request_.staging / (file.sha1 + ".part");
+  }
+
+  void prepare_staging(const std::vector<pending_file> &files) const {
+    std::error_code ec;
+    std::filesystem::create_directories(this->request_.staging, ec);
+    if (!std::filesystem::is_directory(this->request_.staging, ec)) {
+      throw failure{"Could not create " + to_utf8(this->request_.staging) +
+                    "."};
+    }
+
+    const auto oldest =
+        std::filesystem::file_time_type::clock::now() - MAX_STAGED_AGE;
+    for (const std::filesystem::directory_entry &entry :
+         std::filesystem::directory_iterator(this->request_.staging, ec)) {
+      std::error_code file_ec;
+      if (entry.path().extension() == ".part" &&
+          entry.last_write_time(file_ec) < oldest && !file_ec) {
+        std::filesystem::remove(entry.path(), file_ec);
+      }
+    }
+
+    uint64_t needed = SPARE_DISK_SPACE;
+    for (const pending_file &entry : files) {
+      const uintmax_t staged =
+          std::filesystem::file_size(this->staged_path(*entry.file), ec);
+      needed += entry.file->size -
+                (ec ? 0 : std::min<uint64_t>(staged, entry.file->size));
+    }
+    const std::filesystem::space_info space =
+        std::filesystem::space(this->request_.staging, ec);
+    if (!ec && space.available < needed) {
+      throw failure{std::format(
+          "Not enough disk space. Free up another {:.1f} GB and try again.",
+          static_cast<double>(needed - space.available) /
+              (1024.0 * 1024.0 * 1024.0))};
+    }
+  }
+
+  void fetch(const std::vector<pending_file> &files) {
+    this->prepare_staging(files);
+
+    this->progress_ = {.phase = download_phase::downloading,
+                       .file_count = files.size()};
+    for (const pending_file &entry : files) {
+      this->progress_.bytes_total += entry.file->size;
+    }
+
+    uint64_t done = 0;
+    for (const pending_file &entry : files) {
+      ++this->progress_.file_index;
+      this->progress_.file = entry.file->name;
+      this->progress_.bytes_done = done;
+      this->report();
+      if (entry.local_copy.empty()) {
+        this->download(entry, done);
+      } else {
+        this->copy(entry, done);
+      }
+      done += entry.file->size;
+    }
+    this->progress_.bytes_done = done;
+    this->report();
+  }
+
+  bool is_staged(const content_file &file) {
+    return this->request_.hashes->get(this->staged_path(file), this->stop_) ==
+           file.sha1;
+  }
+
+  void copy(const pending_file &entry, const uint64_t done_before) {
+    const std::filesystem::path staged = this->staged_path(*entry.file);
+    std::ifstream in(entry.local_copy, std::ios::binary);
+    std::ofstream out(staged, std::ios::binary | std::ios::trunc);
+    std::string chunk(1024 * 1024, '\0');
+    uint64_t copied = 0;
+    while (in && out) {
+      if (this->stop_.stop_requested()) {
+        throw cancelled{};
+      }
+      in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+      out.write(chunk.data(), in.gcount());
+      copied += static_cast<uint64_t>(in.gcount());
+      this->progress_.bytes_done = done_before + copied;
+      this->report();
+    }
+    out.close();
+    if (!out || copied != entry.file->size) {
+      throw failure{"Could not copy " + entry.file->name + "."};
+    }
+  }
+
+  void download(const pending_file &entry, const uint64_t done_before) {
+    const content_file &file = *entry.file;
+    const std::filesystem::path staged = this->staged_path(file);
+
+    int failures = 0;
+    bool started_over = false;
+    while (true) {
+      std::error_code ec;
+      uint64_t have = std::filesystem::file_size(staged, ec);
+      if (ec || have > file.size) {
+        have = 0;
+        std::filesystem::remove(staged, ec);
+      }
+
+      long status = HTTP_PARTIAL;
+      std::chrono::seconds retry_after{};
+      const uint64_t had = have;
+      if (have < file.size) {
+        const response answer = this->receive(entry, staged, have, done_before);
+        status = answer.status;
+        retry_after = answer.retry_after;
+      } else if (file.size == 0) {
+        std::ofstream(staged, std::ios::binary | std::ios::trunc);
+      }
+
+      if (have == file.size) {
+        if (this->is_staged(file)) {
+          return;
+        }
+        if (this->stop_.stop_requested()) {
+          throw cancelled{};
+        }
+        // Resumed from something else, or damaged on the way
+        std::filesystem::remove(staged, ec);
+        if (std::exchange(started_over, true)) {
+          throw failure{"The server's copy of " + file.name +
+                        " doesn't match its file list. The server owner may "
+                        "be updating it, so try again in a minute."};
+        }
+        continue;
+      }
+
+      if (status == HTTP_RANGE_NOT_SATISFIABLE) {
+        std::filesystem::remove(staged, ec);
+      } else if (status >= 400 && status < 500 && status != 408 &&
+                 status != 429) {
+        throw failure{std::format("The server doesn't have {} (error {}).",
+                                  file.name, status)};
+      }
+      failures = have > had ? 0 : failures + 1;
+      if (failures >= MAX_FAILURES_IN_A_ROW) {
+        throw failure{"Lost the connection to the server. Join again to "
+                      "continue where it stopped."};
+      }
+      const std::chrono::seconds backoff(1 << std::min(failures, 4));
+      sleep(std::clamp<std::chrono::seconds>(retry_after, backoff, 30s),
+            this->stop_);
+    }
+  }
+
+  // Adds to the staged file. "have" is its size before and after.
+  response receive(const pending_file &entry,
+                   const std::filesystem::path &staged, uint64_t &have,
+                   const uint64_t done_before) {
+    std::ofstream out(staged, std::ios::binary | std::ios::app);
+    if (!out) {
+      throw failure{"Could not write to " + to_utf8(staged) + "."};
+    }
+
+    const bool resuming = have > 0;
+    bool first = true;
+    bool write_failed = false;
+    const response answer = this->http_.get(
+        entry.url, have, [&](const long status, const std::string_view data) {
+          if (status != HTTP_OK && status != HTTP_PARTIAL) {
+            // An error page. The status says enough.
+            return true;
+          }
+          if (std::exchange(first, false) && resuming && status == HTTP_OK) {
+            // No support for ranges, so it's the whole file again
+            out.close();
+            out.open(staged, std::ios::binary | std::ios::trunc);
+            have = 0;
+          }
+          if (data.size() > entry.file->size - have) {
+            return false;
+          }
+          out.write(data.data(), static_cast<std::streamsize>(data.size()));
+          if (!out) {
+            write_failed = true;
+            return false;
+          }
+          have += data.size();
+          this->progress_.bytes_done = done_before + have;
+          this->report();
+          return true;
+        });
+    out.close();
+    if (write_failed || !out) {
+      throw failure{"Could not write to the disk. Check that it isn't full."};
+    }
+    if (answer.rejected_by_sink) {
+      throw failure{"The server sent more data than expected for " +
+                    entry.file->name + "."};
+    }
+    return answer;
+  }
+
+  void install(const std::vector<pending_file> &files,
+               const std::filesystem::path &folder) {
+    this->report(download_phase::installing);
+    if (this->request_.release_folder &&
+        !this->request_.release_folder(folder)) {
+      throw failure{"The files are still in use by the game."};
+    }
+
+    for (const pending_file &entry : files) {
+      std::error_code ec;
+      std::filesystem::create_directories(entry.target.parent_path(), ec);
+      const std::filesystem::path staged = this->staged_path(*entry.file);
+      // Some maps and mods ship the same file more than once
+      const bool needed_again = --this->uses_[entry.file->sha1] > 0;
+      // The game can take a moment to close its files after unloading
+      for (int attempt = 0;; ++attempt) {
+        if (needed_again) {
+          std::filesystem::copy_file(
+              staged, entry.target,
+              std::filesystem::copy_options::overwrite_existing, ec);
+        } else {
+          std::filesystem::rename(staged, entry.target, ec);
+        }
+        if (!ec) {
+          break;
+        }
+        if (attempt == 40) {
+          throw failure{"Could not replace " + to_utf8(entry.target) +
+                        ". Is it open in another program?"};
+        }
+        sleep(250ms, this->stop_);
+      }
+      this->request_.hashes->put(entry.target, entry.file->sha1);
+    }
+  }
+};
+} // namespace
+
+download_result download_content(const download_request &request,
+                                 const std::stop_token &stop) {
+  download_result result{};
+  try {
+    result.items = content_download(request, stop).run();
+    result.outcome = download_outcome::ready;
+  } catch (const cancelled &) {
+    result.outcome = download_outcome::cancelled;
+  } catch (const failure &error) {
+    result.outcome = download_outcome::failed;
+    result.error = error.message;
+  } catch (const std::exception &error) {
+    result.outcome = download_outcome::failed;
+    result.error = error.what();
+  }
+  request.hashes->save();
+  return result;
+}
+} // namespace fastdl

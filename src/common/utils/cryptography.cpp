@@ -562,6 +562,18 @@ std::string sha1::compute(std::ifstream &stream, const bool hex) {
   return string::dump_hex(hash, "");
 }
 
+sha1::hasher::hasher() { sha1_init(&this->state_); }
+
+void sha1::hasher::update(const std::string_view data) {
+  sha1_process(&this->state_, cs(data.data()), ul(data.size()));
+}
+
+std::string sha1::hasher::finish() {
+  uint8_t buffer[20] = {0};
+  sha1_done(&this->state_, buffer);
+  return string::to_lower(string::dump_hex({cs(buffer), sizeof(buffer)}, ""));
+}
+
 std::string sha256::compute(const std::string &data, const bool hex) {
   return compute(cs(data.data()), data.size(), hex);
 }

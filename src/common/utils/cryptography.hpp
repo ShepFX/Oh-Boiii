@@ -372,6 +372,17 @@ std::string compute(const uint8_t *data, size_t length, bool hex = false);
 
 std::string compute(std::ifstream &data, bool hex = false);
 
+// For data that arrives in parts
+class hasher {
+public:
+  hasher();
+  void update(std::string_view data);
+  // The hash in lowercase hex. The hasher can't be used after this.
+  std::string finish();
+
+private:
+  hash_state state_{};
+};
 } // namespace sha1
 
 namespace sha256 {
