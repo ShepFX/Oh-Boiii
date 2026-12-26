@@ -1,18 +1,13 @@
-# Ezz BOIII ☄️: Call of Duty® Black Ops III Client
+# Shep BO3: Call of Duty® Black Ops III Client
 
-[![github](https://img.shields.io/badge/GitHub-Repository-blue)](https://github.com/Ezz-lol/boiii-free)
-
----
-
-> [!NOTE]
->
-> Feel free to open up Pull requests 😑
+A client and dedicated server for Call of Duty: Black Ops III, based on
+[boiii-free](https://github.com/Ezz-lol/boiii-free).
 
 ---
 
 ## Table of Contents
 
-- [About BOIII](#about-boiii)
+- [About](#about)
 - [Client Download](#client-download)
 - [Prerequisites](#prerequisites)
 - [Install Instructions](#install-instructions)
@@ -32,13 +27,15 @@
 
 ---
 
-## About BOIII
+## About
 
-BOIII is a free, community-driven modification for Call of Duty: Black Ops III
-that enhances the multiplayer and zombies experience.
+Shep BO3 is a free modification for Call of Duty: Black Ops III that enhances
+the multiplayer and zombies experience.
 
 **Key Features:**
 
+- ⚡ Joining a server downloads its custom map and mod by itself, see
+  [FastDL](docs/fastdl.md)
 - 🌐 Cross-platform server browser
 - 🎮 Full multiplayer & zombies support
 - 🗺️ Custom maps and mods support
@@ -49,20 +46,9 @@ that enhances the multiplayer and zombies experience.
 
 ## Client Download
 
-**Latest Release:**
-[Download BOIII Client](https://github.com/Ezz-lol/boiii-free/releases/latest)
-
-**Available Downloads:**
-
-- `boiii.exe` - Main BOIII client executable
-- `BOIII-Full.zip` - Complete package with all files
-- Source code available on GitHub
-
-**Quick Links:**
-
-- 📖 [Full Installation Guide](https://forum.ezz.lol/topic/5/bo3-guide)
-- 💬 [Discord Community](https://dc.ezz.lol)
-- 🐛 [Report Issues](https://github.com/Ezz-lol/boiii-free/issues)
+Every push is built by GitHub Actions. Open the latest **Build** run on the
+[Actions page](https://github.com/ShepFX/shep-bo3/actions) and download the
+`client` artifact, which has `shep-bo3.exe` in it.
 
 ---
 
@@ -77,10 +63,9 @@ that enhances the multiplayer and zombies experience.
 
 ## Install Instructions
 
-1. **Download** the latest `BOIII.exe` from
-   [Releases](https://github.com/Ezz-lol/boiii-free/releases/latest)
+1. **Download** `shep-bo3.exe`, see [Client Download](#client-download)
 2. **Place** the executable in your Call of Duty: Black Ops III game directory
-3. **Run** `BOIII.exe`
+3. **Run** `shep-bo3.exe`
 4. **Play!** 🎮
 
 > [!TIP]
@@ -96,9 +81,7 @@ that enhances the multiplayer and zombies experience.
 
 Purchase and download from
 [Steam Store](https://store.steampowered.com/app/311210/Call_of_Duty_Black_Ops_III/)
-💰 \
-If you struggle with this step, join our [Discord](https://dc.ezz.lol) and ask
-for help!
+💰
 
 ---
 
@@ -109,13 +92,13 @@ for help!
 > **Default Workshop Location (Steam):**
 > `C:/Program Files (x86)/Steam/steamapps/workshop/content/311210/`
 >
-> **BOIII comes with a built-in Workshop Downloader** - see the
+> **The client comes with a built-in Workshop Downloader** - see the
 > [Workshop Downloader](#workshop-downloader) section!
 
 **Installation Steps:**
 
 1. **Download Mods/Maps**
-   - Use the built-in BOIII Workshop Downloader
+   - Use the built-in Workshop Downloader
    - Or copy from your Steam workshop folder (if you own the game)
    - Or use external workshop downloaders
 
@@ -135,7 +118,7 @@ for help!
      - Example: `usermaps/zm_castle/zone/`
      - The folder structure should be: `usermaps/[MAP_NAME]/zone/`
 
-4. **Launch Ezz BOIII** and select your mod/map from the menu! 🎮
+4. **Launch the client** and select your mod/map from the menu! 🎮
 
 > [!IMPORTANT]
 >
@@ -151,8 +134,6 @@ for help!
 - If a mod shows "unsafe Lua" warning, launch with `-unsafe-lua` argument
 - If a map doesn't load, verify the folder structure matches
   `[type]/[name]/zone/`
-- Check [forum.ezz.lol](https://forum.ezz.lol/topic/5/bo3-guide) for detailed
-  guides
 
 ---
 
@@ -200,20 +181,18 @@ Launch BOIII with these arguments for extra features:
 | `-fulllogs`           | Disable console buffer size limit.                                                                                                                                                                                                           |
 | `-port XXXX`          | Set server port (default: 27017).                                                                                                                                                                                                            |
 | `-launch`             | Start the game immediately, skipping some launcher UI and pre-checks.                                                                                                                                                                        |
-| `-noupdate`           | Disable automatic updates (not recommended).                                                                                                                                                                                                 |
+| `-noupdate`           | Does nothing, as there is no updater. Accepted so that existing server scripts keep working.                                                                                                                                                 |
 | `-no-mod-update`      | Dedicated server: don't update the `fs_game` Workshop mod on startup.                                                                                                                                                                        |
-| `-update`             | Force enable updates (including host binary in debug builds).                                                                                                                                                                                |
-| `-norelaunch`         | Skip automatic relaunch after updates.                                                                                                                                                                                                       |
 | `-headless`           | Run in headless mode (no GUI).                                                                                                                                                                                                               |
 | `-noplugins`          | Disable plugin load.                                                                                                                                                                                                                         |
-| `-nouiscripts`        | Disable EZZ custom UI scripts, so the game uses its own menus (or a mod's).                                                                                                                                                                  |
+| `-nouiscripts`        | Disable the client's own UI scripts, so the game uses its own menus (or a mod's).                                                                                                                                                            |
 | `-plugins`            | Load additional plugins from the `plugins/` directory.                                                                                                                                                                                       |
 | `-trimlogs`           | Trim or rotate old log files on startup.                                                                                                                                                                                                     |
 | `-keep-launcher`      | Keep the launcher process running after starting the game.                                                                                                                                                                                   |
 | `-ultrawide`          | Enable ultrawide UI scaling. Note: this is unstable and commonly breaks UI alignment where implemented assuming <= 1920x1080 aspect ratio.                                                                                                   |
 | `-cheats`             | Enable cheat dvar modification and cheat command execution. Note: usage when hosting a private match in client or when running dedicated server allows non-host players to execute cheat commands (e.g. `god`, `noclip`) - use with caution. |
 | `-noconsole`          | Hide the external console window without disabling logs.                                                                                                                                                                                     |
-| `-nobranding`         | Disable EZZ watermark and console prefix.                                                                                                                                                                                                    |
+| `-nobranding`         | Disable the watermark and console prefix.                                                                                                                                                                                                    |
 | `-nocinematics`       | Disable playing all cinematics.                                                                                                                                                                                                              |
 | `-log-script-errors`  | Log all script errors, regardless of severity or `developer` dvar value.                                                                                                                                                                     |
 | `-noratelimit`        | Disable rate limiting in dedicated server.                                                                                                                                                                                                   |
@@ -226,7 +205,7 @@ Launch BOIII with these arguments for extra features:
 **Example:**
 
 ```bash
-boiii.exe -nointro -console -unsafe-lua
+shep-bo3.exe -nointro -console -unsafe-lua
 ```
 
 > [!WARNING]
@@ -272,7 +251,7 @@ and overall preferred approach.
 
 1. **Download** BO3 Unranked Dedicated Server from Steam (Tools section)
 
-2. **Add BOIII files** to your server directory
+2. **Add `shep-bo3.exe`** to your server directory
 
 3. **Configure server settings:**
    - Edit `zone/dedicated.cfg`
@@ -281,12 +260,13 @@ and overall preferred approach.
 
 4. **Setup firewall rules:**
    - Allow UDP port 27017 (or your custom port)
-   - Allow TCP port 27017 (optional but recommended)
+   - Allow TCP port 27017, so players can download your map and mod
+     ([FastDL](docs/fastdl.md))
 
 5. **Launch server:**
 
    ```bash
-   boiii.exe -dedicated
+   shep-bo3.exe -dedicated
    ```
 
 6. **Monitor** the console for any errors
@@ -300,7 +280,7 @@ and overall preferred approach.
 
 **Option 1: Server Browser**
 
-- Open Ezz BOIII client
+- Open the client
 - Navigate to "Server Browser"
 - Find your server and join!
 
@@ -335,7 +315,7 @@ friends! 😎
 
 1. Download and install your chosen VPN tool
 2. Create/join a network
-3. Start your BOIII server
+3. Start your server
 4. Friends connect using your VPN IP: `/connect VPN_IP:27017`
 
 ---
@@ -394,7 +374,7 @@ zone/zm_zod_patch.ff
 
 ## Compile from Source
 
-Want to build Ezz BOIII yourself? Here's how! 🔨
+Want to build the client yourself? Here's how! 🔨
 
 ### Prerequisites
 
@@ -417,8 +397,8 @@ Want to build Ezz BOIII yourself? Here's how! 🔨
 1. **Clone the repository:**
 
    ```bash
-   git clone https://github.com/Ezz-lol/boiii-free.git
-   cd boiii-free
+   git clone https://github.com/ShepFX/shep-bo3.git
+   cd shep-bo3
    ```
 
 2. **Generate project files:**
@@ -435,7 +415,7 @@ Want to build Ezz BOIII yourself? Here's how! 🔨
    the build result.
 
 3. **Open in Visual Studio:**
-   - Open `build/boiii.sln`
+   - Open `build/shep-bo3.sln`
    - Set configuration to `Release` and platform to `x64`
    - Build the solution (Ctrl+Shift+B)
 
@@ -456,16 +436,16 @@ For the full guide and examples, see
 
 ## Credits
 
-**BOIII Development Team** 💪
-
-- Developers, contributors, and the entire BOIII community
+This project is a fork of [boiii-free](https://github.com/Ezz-lol/boiii-free),
+and most of the code is the work of its developers and contributors. The full
+history is in this repository, and it's under the same
+[GPL-3.0 license](LICENSE).
 
 **Special Thanks:**
 
 - [Likeicareaboutit](https://github.com/Likeicareaboutit) - Steam Workshop
   Downloader
 - [framilano](https://github.com/framilano) - BO3 Server Installer
-- Everyone in the [BOIII Discord](https://dc.ezz.lol) community! 😎
 
 ---
 
@@ -481,17 +461,3 @@ Use responsibly.**
 This is a non-profit, community-driven project. We do not condone piracy. If you
 enjoy the game, please consider supporting the developers by purchasing it
 legally.
-
----
-
-<p align="center">
-  <strong>Join our community!</strong><br>
-  <a href="https://dc.ezz.lol">Discord</a> • 
-  <a href="https://github.com/Ezz-lol/boiii-free">GitHub</a> • 
-  <a href="https://github.com/Ezz-lol/boiii-free/issues">Report Issues</a> •
-  <a href="https://forum.ezz.lol/topic/5/bo3-guide">Installation Guide</a>
-</p>
-
-<p align="center">
-  Made with ❤️ by the BOIII community ☄️
-</p>
