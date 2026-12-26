@@ -14,8 +14,8 @@
 #include "ui_scripting.hpp"
 
 #include <component/command.hpp>
+#include <component/downloads_ui.hpp>
 #include <component/getinfo.hpp>
-#include <component/imgui_overlay.hpp>
 #include <component/scheduler.hpp>
 #include <component/script.hpp>
 #include <component/toast.hpp>
@@ -1011,11 +1011,11 @@ luaReturnCount_e open_url_stub(lua_State *luaVM) {
   }
   const std::string url = lua_tostring(luaVM, 1);
   const std::optional<std::string> host = external_url_host(url);
-  if (!host || declined.contains(url) || imgui_overlay::confirmation_active() ||
+  if (!host || declined.contains(url) || downloads_ui::get_question() ||
       pending.exchange(true)) {
     return luaReturnCount_e::NONE;
   }
-  imgui_overlay::show_confirmation(
+  downloads_ui::show_confirmation(
       "Open link?",
       std::format("Open this link in your browser?\n\n{}\n\n"
                   "Website: {}",

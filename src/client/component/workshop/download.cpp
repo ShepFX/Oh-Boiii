@@ -4,7 +4,7 @@
 #include "workshop.hpp"
 #include <loader/component_loader.hpp>
 
-#include <component/imgui_overlay.hpp>
+#include <component/downloads_ui.hpp>
 #include <component/scheduler.hpp>
 #include <component/toast.hpp>
 
@@ -136,7 +136,7 @@ download_result run_download(const std::string_view &id, game::ZoneType type,
 
   download_job job{std::string(id), type, &cancel_requested, nullptr, {}};
   job.report = [&](const download_status &status) {
-    imgui_overlay::download_state state;
+    downloads_ui::download_state state;
     state.active = true;
     state.hidden = !show_overlay;
     state.item_name = title;
@@ -152,12 +152,12 @@ download_result run_download(const std::string_view &id, game::ZoneType type,
           human_readable_size(status.total) +
           (status.message.empty() ? "" : " | " + status.message);
     }
-    imgui_overlay::update(state);
+    downloads_ui::update(state);
   };
   job.report({"Connecting to Steam..."});
 
   const download_result result = download_item(job);
-  imgui_overlay::clear();
+  downloads_ui::clear();
   downloading_workshop_item = false;
 
   if (result == download_result::success) {
@@ -169,16 +169,10 @@ download_result run_download(const std::string_view &id, game::ZoneType type,
         });
     scheduler::once(
         [title, reconnect, more] {
-          if (!reconnect.empty() && !more) {
-            imgui_overlay::show_confirmation(
-                "Download Complete",
-                title + " downloaded successfully!\n\nDo you want to connect "
-                        "to the server?",
-                [reconnect] {
-                  game::cbuf::Cbuf_AddText(
-                      game::LOCAL_CLIENT_0,
-                      utils::string::va("connect %s\n", reconnect.c_str()));
-                });
+          if (!reconnect.empty() && !more && !game::com::Com_IsInGame()) {
+            game::cbuf::Cbuf_AddText(
+                game::LOCAL_CLIENT_0,
+                utils::string::va("connect %s\n", reconnect.c_str()));
           } else {
             toast::success("Download finished", title + " is ready.");
           }

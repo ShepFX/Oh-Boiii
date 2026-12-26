@@ -3,11 +3,10 @@
 #include "scheduler.hpp"
 #include <loader/component_loader.hpp>
 
+#include "downloads_ui.hpp"
 #include "gpu.hpp"
-#include "imgui_overlay.hpp"
 #include "workshop/workshop.hpp"
 
-#include <utils/concurrency.hpp>
 #include <utils/hook.hpp>
 
 #include <imgui.h>
@@ -20,21 +19,10 @@ extern LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg,
 
 namespace imgui_overlay {
 namespace {
-utils::concurrency::container<download_state> state_{};
 utils::hook::detour present_hook{};
 bool imgui_initialized{false};
 HWND game_hwnd{nullptr};
 WNDPROC original_wndproc{nullptr};
-
-// Confirmation dialog state
-struct confirm_state {
-  bool active{false};
-  std::string title;
-  std::string message;
-  std::function<void()> on_yes;
-  std::function<void()> on_no;
-};
-utils::concurrency::container<confirm_state> confirm_{};
 
 // Forward declaration
 LRESULT CALLBACK wndproc_stub(HWND hwnd, UINT msg, WPARAM wparam,
@@ -153,8 +141,9 @@ void apply_cod_theme() {
 }
 
 void render_confirmation() {
-  const auto cstate = confirm_.copy();
-  if (!cstate.active)
+  const std::optional<downloads_ui::question> question =
+      downloads_ui::get_question();
+  if (!question || !downloads_ui::overlay_shows_question())
     return;
 
   const auto &io = ImGui::GetIO();
@@ -171,12 +160,12 @@ void render_confirmation() {
       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
       ImGuiWindowFlags_AlwaysAutoResize;
 
-  if (!ImGui::Begin(cstate.title.c_str(), nullptr, flags)) {
+  if (!ImGui::Begin(question->title.c_str(), nullptr, flags)) {
     ImGui::End();
     return;
   }
 
-  ImGui::TextWrapped("%s", cstate.message.c_str());
+  ImGui::TextWrapped("%s", question->message.c_str());
   ImGui::Spacing();
   ImGui::Spacing();
   ImGui::Separator();
@@ -195,10 +184,7 @@ void render_confirmation() {
   ImGui::PushStyleColor(ImGuiCol_ButtonActive,
                         ImVec4(0.70f, 0.35f, 0.04f, 1.f));
   if (ImGui::Button("Yes", ImVec2(button_width, btn_h))) {
-    const auto cb = cstate.on_yes;
-    confirm_.access([](confirm_state &s) { s = {}; });
-    if (cb)
-      cb();
+    downloads_ui::answer(question->id, true);
   }
   ImGui::PopStyleColor(3);
 
@@ -211,10 +197,7 @@ void render_confirmation() {
   ImGui::PushStyleColor(ImGuiCol_ButtonActive,
                         ImVec4(0.16f, 0.16f, 0.18f, 1.f));
   if (ImGui::Button("No", ImVec2(button_width, btn_h))) {
-    const auto no_cb = cstate.on_no;
-    confirm_.access([](confirm_state &s) { s = {}; });
-    if (no_cb)
-      no_cb();
+    downloads_ui::answer(question->id, false);
   }
   ImGui::PopStyleColor(3);
 
@@ -222,9 +205,9 @@ void render_confirmation() {
 }
 
 void render() {
-  const auto s = state_.copy();
-  if (!s.active || s.hidden)
+  if (!downloads_ui::overlay_shows_progress())
     return;
+  const downloads_ui::download_state s = downloads_ui::get_state();
 
   const auto &io = ImGui::GetIO();
   if (io.DisplaySize.x <= 0.f || io.DisplaySize.y <= 0.f)
@@ -323,10 +306,7 @@ void render() {
     ImGui::PushStyleColor(ImGuiCol_ButtonActive,
                           ImVec4(0.42f, 0.08f, 0.08f, 1.f));
     if (ImGui::Button("Stop Download", ImVec2(-1.f, 30.f))) {
-      const auto cb = s.on_cancel;
-      clear();
-      if (cb)
-        cb();
+      s.on_cancel();
     }
     ImGui::PopStyleColor(3);
   }
@@ -337,10 +317,8 @@ void render() {
 LRESULT CALLBACK wndproc_stub(HWND hwnd, UINT msg, WPARAM wparam,
                               LPARAM lparam) {
   if (imgui_initialized) {
-    const auto s = state_.copy();
-    const auto c = confirm_.copy();
-
-    if ((s.active && !s.hidden) || c.active) {
+    if (downloads_ui::overlay_shows_progress() ||
+        downloads_ui::overlay_shows_question()) {
       if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam)) {
         return TRUE;
       }
@@ -454,40 +432,6 @@ void setup_present_hook() {
   dummy_context->Release();
 }
 } // namespace
-
-void update(const download_state &s) {
-  state_.access([&](download_state &st) { st = s; });
-}
-
-void clear() {
-  state_.access([](download_state &st) { st = {}; });
-}
-
-download_state get_state() { return state_.copy(); }
-
-void show_confirmation(const std::string &title, const std::string &message,
-                       std::function<void()> on_yes,
-                       std::function<void()> on_no) {
-  std::function<void()> replaced{};
-  confirm_.access([&](confirm_state &cstate) {
-    if (cstate.active) {
-      replaced = std::move(cstate.on_no);
-    }
-    cstate.active = true;
-    cstate.title = title;
-    cstate.message = message;
-    cstate.on_yes = std::move(on_yes);
-    cstate.on_no = std::move(on_no);
-  });
-  if (replaced) {
-    replaced();
-  }
-}
-
-bool confirmation_active() {
-  return confirm_.access<bool>(
-      [](const confirm_state &cstate) { return cstate.active; });
-}
 
 struct component final : client_component {
   DEFINE_COMPONENT_NAME("imgui_overlay");

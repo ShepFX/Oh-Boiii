@@ -24,11 +24,13 @@ std::string get_mod_publisher_id();
 std::string get_mod_resized_name();
 bool check_valid_usermap_id(const std::string_view &mapname,
                             const std::string_view &pub_id,
-                            const std::string_view &workshop_id,
-                            const std::string_view &base_uri = {});
+                            const std::string_view &workshop_id);
 bool check_valid_mod_id(const std::string_view &pub_id,
-                        const std::string_view &workshop_id,
-                        const std::string_view &base_uri = {});
+                        const std::string_view &workshop_id);
+bool is_stock_map(const std::string_view &mapname);
+// Makes the game use this copy of a map or mod if there are several
+void prefer_folder(const std::filesystem::path &folder);
+void apply_preferred_folders(game::ugc::ExtendedUGCPool &pool);
 struct content_info {
   std::string hash;
   uint64_t built{};
@@ -44,9 +46,6 @@ void setup_same_mod_as_host(game::LocalClientNum_t localClientNum,
                             const std::string_view &usermap,
                             const std::string_view &mod,
                             bool force_fs_reinit = false);
-
-void set_pending_mod_reconnect(const std::string_view &address);
-std::string get_pending_mod_reconnect();
 
 void set_pending_download_reconnect(const std::string_view &address);
 std::string get_pending_download_reconnect();

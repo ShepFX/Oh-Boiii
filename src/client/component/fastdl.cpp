@@ -3,703 +3,449 @@
 #include <loader/component_loader.hpp>
 
 #include "command.hpp"
-#include "component/path.hpp"
+#include "downloads_ui.hpp"
 #include "fastdl.hpp"
+#include "path.hpp"
 #include "scheduler.hpp"
+#include "toast.hpp"
 #include "workshop/workshop.hpp"
 
-#include <utils/concurrency.hpp>
-#include <utils/cryptography.hpp>
-#include <utils/http.hpp>
-#include <utils/io.hpp>
+#include <fastdl/downloader.hpp>
+#include <game/utils.hpp>
 #include <utils/string.hpp>
 
-#include <curl/curl.h>
-#include <frozen/string.h>
-#include <frozen/unordered_set.h>
-#include <fstream>
+#include <algorithm>
+#include <cmath>
+#include <condition_variable>
+#include <future>
+#include <thread>
 
 namespace fastdl {
 namespace {
-std::atomic_bool download_active{false};
-std::atomic_bool download_cancelled{false};
+constexpr std::chrono::milliseconds UI_INTERVAL{100};
+// Checking files that are already right is quick, so it isn't worth a flash of
+// the progress panel
+constexpr std::chrono::milliseconds UI_DELAY{700};
+constexpr std::chrono::seconds UNLOAD_TIMEOUT{60};
 
-struct download_stream_context {
-  fastdl_ui *ui{};
-  updater::file_info file{};
-  std::ofstream *stream{};
+game::EngineDependentDvarMut cl_wwwDownload;
+
+struct sync_job {
+  server_content content;
+  download_request request;
+  std::function<void(sync_result)> done;
+  bool started_in_match{};
+  std::stop_source stop;
+  // Another connect took its place, so it ends without a word
+  std::atomic_bool replaced{};
+};
+using job_ptr = std::shared_ptr<sync_job>;
+
+std::mutex jobs_mutex;
+std::condition_variable_any job_added;
+job_ptr next_job;
+job_ptr current_job;
+std::jthread worker;
+
+bool is_in_match() {
+  return game::com::Com_IsInGame() && !game::com::Com_IsRunningUILevel();
+}
+
+hash_cache &hashes() {
+  static hash_cache cache(game::get_game_path() / "boiii_players" / "user" /
+                          "fastdl_hashes.json");
+  return cache;
+}
+
+bool same_folder(const std::filesystem::path &a,
+                 const std::filesystem::path &b) {
+  std::error_code ec;
+  return std::filesystem::equivalent(a, b, ec) && !ec;
+}
+
+// Waits for an answer from another thread without holding up a cancel
+template <typename T>
+std::optional<T> wait_for(std::future<T> &answer, const std::stop_token &stop,
+                          const std::chrono::steady_clock::duration timeout =
+                              std::chrono::hours(24)) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (answer.wait_for(100ms) != std::future_status::ready) {
+    if (stop.stop_requested() || std::chrono::steady_clock::now() > deadline) {
+      return std::nullopt;
+    }
+  }
+  return answer.get();
+}
+
+class progress_reporter {
+public:
+  explicit progress_reporter(const job_ptr &job) : job_(job) {}
+  ~progress_reporter() { downloads_ui::clear(); }
+
+  progress_reporter(progress_reporter &&) = delete;
+  progress_reporter(const progress_reporter &) = delete;
+  progress_reporter &operator=(progress_reporter &&) = delete;
+  progress_reporter &operator=(const progress_reporter &) = delete;
+
+  void operator()(const download_progress &progress) {
+    const auto now = std::chrono::steady_clock::now();
+    const bool new_phase = progress.phase != this->phase_;
+    if ((now - this->last_update_ < UI_INTERVAL && !new_phase) ||
+        now - this->started_ < UI_DELAY) {
+      return;
+    }
+    if (new_phase) {
+      this->phase_ = progress.phase;
+      this->last_bytes_ = progress.bytes_done;
+      this->speed_ = 0.0;
+    } else {
+      const double seconds =
+          std::chrono::duration<double>(now - this->last_update_).count();
+      const double current =
+          static_cast<double>(progress.bytes_done - this->last_bytes_) /
+          seconds;
+      // Settles in about two seconds however often this is called
+      const double weight = 1.0 - std::exp(-seconds / 2.0);
+      this->speed_ = this->speed_ == 0.0
+                         ? current
+                         : this->speed_ + weight * (current - this->speed_);
+      this->last_bytes_ = progress.bytes_done;
+    }
+    this->last_update_ = now;
+
+    downloads_ui::download_state state{};
+    state.active = true;
+    state.item_name = this->job_->content.server_name;
+    state.status_line = describe(progress);
+    state.downloaded_bytes = progress.bytes_done;
+    state.total_bytes = progress.bytes_total;
+    if (progress.phase == download_phase::downloading) {
+      state.speed_bps = static_cast<float>(this->speed_);
+      if (this->speed_ > 1024.0) {
+        state.eta_seconds = static_cast<int>(
+            static_cast<double>(progress.bytes_total - progress.bytes_done) /
+            this->speed_);
+      }
+    }
+    state.on_cancel = [job = this->job_] { job->stop.request_stop(); };
+    downloads_ui::update(state);
+  }
+
+private:
+  job_ptr job_;
+  std::chrono::steady_clock::time_point started_{
+      std::chrono::steady_clock::now()};
+  std::chrono::steady_clock::time_point last_update_{};
+  std::optional<download_phase> phase_;
+  std::uint64_t last_bytes_{};
+  double speed_{};
+
+  static std::string describe(const download_progress &progress) {
+    switch (progress.phase) {
+    case download_phase::connecting:
+      return "Asking the server for its files...";
+    case download_phase::waiting:
+      return "The server is getting its files ready...";
+    case download_phase::checking:
+      return "Checking your files...";
+    case download_phase::installing:
+      return "Installing...";
+    default:
+      return std::format(
+          "{} of {}: {}", progress.file_index, progress.file_count,
+          progress.file.substr(progress.file.find_last_of('/') + 1));
+    }
+  }
 };
 
-int download_progress_cb(void *clientp, const curl_off_t /*dltotal*/,
-                         const curl_off_t dlnow, const curl_off_t /*ultotal*/,
-                         const curl_off_t /*ulnow*/) {
-  download_stream_context *ctx =
-      static_cast<download_stream_context *>(clientp);
-  if (download_cancelled.load()) {
-    return 1;
+bool ask_about_libraries(const std::vector<std::string> &libraries,
+                         const std::string &server,
+                         const std::stop_token &stop) {
+  std::string names;
+  for (size_t i = 0; i < std::min<size_t>(libraries.size(), 4); ++i) {
+    names += (i ? ", " : "") +
+             libraries[i].substr(libraries[i].find_last_of('/') + 1);
   }
-  if (ctx != nullptr && ctx->ui != nullptr) {
-    try {
-      ctx->ui->file_progress(ctx->file, static_cast<size_t>(dlnow));
-    } catch (...) {
-      download_cancelled.store(true);
-      return 1;
-    }
+  if (libraries.size() > 4) {
+    names += std::format(" and {} more", libraries.size() - 4);
   }
-  return 0;
+
+  const auto answer = std::make_shared<std::promise<bool>>();
+  std::future<bool> future = answer->get_future();
+  downloads_ui::show_confirmation(
+      "Download program files?",
+      std::format("{} uses a mod with program files: {}\n\nThese can do "
+                  "anything on your PC, so only continue if you trust this "
+                  "server.",
+                  server, names),
+      [answer] { answer->set_value(true); },
+      [answer] { answer->set_value(false); });
+  return wait_for(future, stop).value_or(false);
 }
 
-size_t download_write_cb(void *contents, const size_t size, const size_t nmemb,
-                         void *userp) {
-  if (download_cancelled.load()) {
-    return 0;
-  }
-  const size_t total_size = size * nmemb;
-  download_stream_context *ctx = static_cast<download_stream_context *>(userp);
-  if (ctx != nullptr && ctx->stream != nullptr && contents != nullptr &&
-      total_size > 0) {
-    ctx->stream->write(static_cast<const char *>(contents),
-                       static_cast<std::streamsize>(total_size));
-    ctx->stream->flush();
-    if (!*ctx->stream) {
-      return 0;
-    }
-  }
-  return total_size;
-}
-
-std::string get_hash(std::ifstream &data) {
-  return utils::cryptography::sha1::compute(data, true);
-}
-
-std::string get_hash(const std::string &data) {
-  return utils::cryptography::sha1::compute(data, true);
-}
-
-bool is_game_asset(const std::filesystem::path &file) {
-  constexpr frozen::string ASSET_FILE_EXT_ARRAY[] = {
-      ".atr",       ".ani",       ".bin",       ".cfg",       ".csc",
-      ".csh",       ".csv",       ".cur",       ".d3bsp",     ".d3dbsp",
-      ".ddldata",   ".ddldata_0", ".ddldata_1", ".ddldata_2", ".ddldata_3",
-      ".ddldata_4", ".deps",      ".dll",       ".fd",        ".ff",
-      ".graph",     ".gsc",       ".gsh",       ".gz",        ".ico",
-      ".jpeg",      ".jpg",       ".json",      ".lua",       ".map",
-      ".md",        ".mkv",       ".patch",     ".png",       ".sabl",
-      ".sabs",      ".script",    ".ttf",       ".txt",       ".vision",
-      ".xpak",      ".zip",       ".zone",
-
-  };
-  constexpr frozen::unordered_set<frozen::string,
-                                  std::size(ASSET_FILE_EXT_ARRAY)>
-      ASSET_FILE_EXTS = frozen::make_unordered_set(ASSET_FILE_EXT_ARRAY);
-
-  const std::filesystem::path file_ext = file.extension();
-  const std::string file_ext_str =
-      utils::string::to_lower(file_ext.generic_string());
-  return ASSET_FILE_EXTS.contains(std::string_view(file_ext_str));
-}
-
-void show_ingame_error(const std::string &error) {
+// The loaded mod keeps its files open. It's loaded again when connecting.
+bool unload_content(const std::filesystem::path &folder,
+                    const std::stop_token &stop) {
+  const auto unloaded = std::make_shared<std::promise<bool>>();
+  std::future<bool> future = unloaded->get_future();
   scheduler::once(
-      [error] {
-        game::ui::UI_OpenErrorPopupWithMessage(
-            game::LOCAL_CLIENT_0, game::errorCode::UI, error.data());
+      [unloaded, folder] {
+        const auto is_from_folder = [&folder](const game::ugc::UGCItem &item) {
+          return item.publisherId[0] && item.absolutePathZoneFiles[0] &&
+                 same_folder(content_root(item.absolutePathZoneFiles), folder);
+        };
+        const bool is_mod = is_from_folder(*game::ugc::active_mod);
+        if (is_in_match()) {
+          unloaded->set_value(!is_mod &&
+                              !is_from_folder(*game::ugc::active_usermap));
+          return;
+        }
+        if (!is_mod) {
+          unloaded->set_value(true);
+          return;
+        }
+        workshop::setup_same_mod_as_host(game::LOCAL_CLIENT_0, {}, {}, true);
+        scheduler::schedule(
+            [unloaded] {
+              if (workshop::are_xzones_loading()) {
+                return scheduler::COND_CONTINUE;
+              }
+              unloaded->set_value(true);
+              return scheduler::COND_END;
+            },
+            scheduler::pipeline::main, 100ms);
       },
       scheduler::pipeline::main);
+  return wait_for(future, stop, UNLOAD_TIMEOUT).value_or(false);
 }
 
-std::vector<updater::file_info> parse_manifest(const std::string &json) {
-  rapidjson::Document doc{};
-  doc.Parse(json.data(), json.size());
-
-  if (!doc.IsArray()) {
-    return {};
-  }
-
-  std::vector<updater::file_info> files{};
-
-  for (const rapidjson::Document::ValueType &element : doc.GetArray()) {
-    if (!element.IsArray()) {
-      continue;
-    }
-
-    rapidjson::Document::ConstArray array = element.GetArray();
-    if (array.Size() < 3) {
-      continue;
-    }
-
-    updater::file_info info{};
-    info.name.assign(array[0].GetString(), array[0].GetStringLength());
-    info.size = static_cast<std::size_t>(array[1].GetInt64());
-    info.hash.assign(array[2].GetString(), array[2].GetStringLength());
-
-    files.emplace_back(std::move(info));
-  }
-
-  return files;
+const game::ugc::ExtendedUGCPool &pool_for(const game::ZoneType type) {
+  return type == game::ZoneType::MOD ? game::ugc::modsPool
+                                     : game::ugc::usermapsPool;
 }
 
-std::pair<std::vector<updater::file_info>, updater::file_info>
-get_manifest_files(const std::shared_ptr<download_context> &context) {
-  const std::string manifest_json_uri =
-      context->content_tree_uri + "/manifest.json";
+bool is_item(const game::ugc::UGCItem &entry, const server_item &item) {
+  return item.name == std::string_view(entry.internalName) ||
+         item.name == std::string_view(entry.publisherId);
+}
 
-  const std::optional<std::string> json =
-      utils::http::get_data(manifest_json_uri);
-  if (!json) {
-    return {};
+// The folder the game would load this item from
+std::filesystem::path active_folder(const server_item &item) {
+  const game::ugc::ExtendedUGCPool &pool = pool_for(item.type);
+  for (uint32_t i = 0; i < pool.count; ++i) {
+    if (is_item(pool.data[i], item)) {
+      return content_root(pool.data[i].absolutePathZoneFiles);
+    }
   }
+  return {};
+}
 
-  std::vector<updater::file_info> all_files = parse_manifest(*json);
-  std::vector<updater::file_info> other_files;
-  updater::file_info workshop_json;
-  bool found_workshop_json = false;
+content_item make_item(const server_item &item) {
+  const std::string kind =
+      item.type == game::ZoneType::MOD ? "mods" : "usermaps";
+  const std::filesystem::path own_root = game::get_game_path() / kind;
+  const std::filesystem::path own_folder =
+      own_root / std::u8string(item.name.begin(), item.name.end());
 
-  for (const updater::file_info &file : all_files) {
-    if (file.name == "workshop.json") {
-      workshop_json = file;
-      found_workshop_json = true;
-    } else if (file.name == "zone/workshop.json") {
-      workshop_json = file;
-      found_workshop_json = true;
-    } else {
-      other_files.push_back(file);
+  content_item result{.remote_path = kind + "/" + item.name,
+                      .target = own_folder,
+                      .existing = {}};
+  const auto add = [&result](const std::filesystem::path &folder) {
+    std::error_code ec;
+    if (std::filesystem::is_directory(folder, ec) &&
+        std::ranges::none_of(result.existing, [&](const auto &other) {
+          return same_folder(other, folder);
+        })) {
+      result.existing.push_back(folder);
+    }
+  };
+
+  const game::ugc::ExtendedUGCPool &pool = pool_for(item.type);
+  for (uint32_t i = 0; i < pool.count; ++i) {
+    if (is_item(pool.data[i], item)) {
+      add(content_root(pool.data[i].absolutePathZoneFiles));
+    }
+  }
+  add(own_folder);
+  for (const std::string &id : {item.name, item.workshop_id}) {
+    if (!id.empty() && utils::string::is_numeric(id)) {
+      add(path::steam_workshop_content_directory() / id);
     }
   }
 
-  return {other_files,
-          found_workshop_json ? workshop_json : updater::file_info{}};
-}
-
-void download_file(const updater::file_info &file,
-                   const std::shared_ptr<download_context> &context,
-                   fastdl_ui &ui) {
-  if (download_cancelled.load()) {
-    throw download_is_cancelled();
-  }
-
-  const std::string file_url = context->content_tree_uri + "/" + file.name;
-  const std::filesystem::path local_path =
-      std::filesystem::absolute(std::filesystem::path(context->item_path) /
-                                file.name)
-          .lexically_normal();
-  if (path::has_parent(local_path, context->item_path)) {
-    bool completed = false;
-
-    try {
-      std::string empty{};
-      if (!utils::io::directory_exists(local_path.parent_path())) {
-        utils::io::create_directory(local_path.parent_path());
-      }
-      if (!utils::io::write_file(local_path, empty, false)) {
-        throw std::runtime_error(
-            utils::string::va("Failed to write file: %s", local_path.c_str()));
-      }
-
-      std::ofstream ofs(local_path, std::ios::binary);
-      if (!ofs) {
-        throw std::runtime_error(
-            utils::string::va("Failed to open file: %s", local_path.c_str()));
-      }
-
-      CURL *curl = curl_easy_init();
-      if (curl == nullptr) {
-        throw std::runtime_error("Failed to initialize curl");
-      }
-
-      auto curl_cleanup = gsl_lite::finally([&]() { curl_easy_cleanup(curl); });
-
-      curl_easy_setopt(curl, CURLOPT_URL, file_url.data());
-      curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-      curl_easy_setopt(curl, CURLOPT_USERAGENT, "fastdl/1.0");
-      curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
-      curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
-      curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
-      curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING,
-                       utils::http::PREFERRED_ACCEPT_ENCODING_HEADER);
-      download_stream_context stream_ctx{
-          .ui = &ui, .file = file, .stream = &ofs};
-      curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, download_write_cb);
-      curl_easy_setopt(curl, CURLOPT_WRITEDATA, &stream_ctx);
-      curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, download_progress_cb);
-      curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &stream_ctx);
-      curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-      curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
-      curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 0L);
-
-      const CURLcode result_code = curl_easy_perform(curl);
-
-      ofs.close();
-
-      if (download_cancelled.load()) {
-        throw download_is_cancelled();
-      }
-
-      if (result_code != CURLE_OK) {
-        throw std::runtime_error(
-            utils::string::va("Failed to download: %s - curl error %d",
-                              file_url.data(), result_code));
-      }
-
-      if (utils::io::file_size(local_path) != file.size) {
-        throw std::runtime_error(utils::string::va(
-            "Downloaded file size mismatch: %s", local_path.c_str()));
-      }
-
-      {
-        std::ifstream ifs(local_path, std::ios::binary);
-        const std::string hash = get_hash(ifs);
-        ifs.close();
-
-        if (utils::string::to_lower(hash) !=
-            utils::string::to_lower(file.hash)) {
-          throw std::runtime_error(utils::string::va(
-              "Downloaded file hash mismatch for %s:\n %s != %s",
-              local_path.c_str(), hash.c_str(), file.hash.c_str()));
-        }
-      }
-
-      completed = true;
-    } catch (...) {
-      if (!completed) {
-        utils::io::remove_file(local_path);
-      }
-      throw;
-    }
-  } else {
-    throw download_is_cancelled();
-  }
-}
-
-void download_workshop_file(const updater::file_info &file,
-                            const std::shared_ptr<download_context> &context) {
-  if (download_cancelled.load()) {
-    throw download_is_cancelled();
-  }
-
-  const std::string file_url = context->content_tree_uri + "/" + file.name;
-  const std::optional<std::string> data = utils::http::get_data(file_url);
-
-  if (!data ||
-      (data->size() != file.size || utils::string::to_lower(get_hash(*data)) !=
-                                        utils::string::to_lower(file.hash))) {
-    throw std::runtime_error(
-        utils::string::va("Failed to download: %s", file_url.data()));
-  }
-
-  const std::filesystem::path local_path =
-      std::filesystem::absolute(std::filesystem::path(context->item_path) /
-                                file.name)
-          .lexically_normal();
-  if (path::has_parent(local_path, context->item_path)) {
-    if (!utils::io::write_file(local_path, *data, false)) {
-      throw std::runtime_error(
-          utils::string::va("Failed to write: %s", local_path.c_str()));
-    }
-  } else {
-    throw std::runtime_error(utils::string::va(
-        "Failed to write unsafe path: %s", local_path.c_str()));
-  }
-}
-
-void download_files(const std::vector<updater::file_info> &files,
-                    const std::shared_ptr<download_context> &context,
-                    fastdl_ui &ui) {
-  /*
-     Note: don't multi-thread these downloads.
-     For large usermaps or mods, in combination with a slow hard drive (writes
-     buffered in memory for extended period), this results in catastrophically
-     massive memory overhead.
-
-     It will also throttle the dedicated server's available network
-     bandwidth if the fastDL HTTP server is hosted on the same machine,
-     especially if more than one player is concurrently downloading the content.
-  */
-
-  for (const updater::file_info &file : files) {
-    ui.begin_file(file);
-    download_file(file, context, ui);
-    ui.end_file(file);
-  }
-}
-
-bool is_file_outdated(const updater::file_info &file,
-                      const std::filesystem::path &item_path) {
-  const std::filesystem::path local_path = item_path / file.name;
-
-  if (!utils::io::file_exists(local_path)) {
-    return true;
-  }
-
-  if (utils::io::file_size(local_path) != file.size) {
-    return true;
-  }
-
-  if (!is_game_asset(file.name)) {
-    std::ifstream ifs(local_path, std::ios::binary);
-    const std::string hash = get_hash(ifs);
-    ifs.close();
-
-    if (utils::string::to_lower(hash) != utils::string::to_lower(file.hash)) {
-      return true;
+  // Update what's in the game folder in place. Steam looks after its own.
+  for (const std::filesystem::path &folder : result.existing) {
+    if (same_folder(folder.parent_path(), own_root)) {
+      result.target = folder;
+      break;
     }
   }
-
-  return false;
+  return result;
 }
 
-std::vector<updater::file_info>
-get_outdated_files(const std::vector<updater::file_info> &files,
-                   const std::filesystem::path &item_path) {
-  std::vector<updater::file_info> outdated_files{};
-
-  for (const updater::file_info &file : files) {
-    if (is_file_outdated(file, item_path)) {
-      outdated_files.emplace_back(file);
-    }
-  }
-
-  return outdated_files;
-}
-
-void resolve_requires_download(const std::shared_ptr<download_context> &context,
-                               const bool requires_download) {
-  if (!std::exchange(context->set_requires_download, true)) {
-    context->requires_download.set_value(requires_download);
-  }
-}
-
-void perform_download(const std::shared_ptr<download_context> &context) {
-  try {
-    download_active = true;
-    download_cancelled.store(false);
-
-    const auto [files, workshop_json] = get_manifest_files(context);
-    if (files.empty() || workshop_json.name.empty()) {
-      download_active = false;
-      resolve_requires_download(context, true);
-      show_ingame_error(
-          "Failed to download content manifest file or manifest is empty.");
-      return;
-    }
-
-    const std::vector<updater::file_info> outdated_files =
-        get_outdated_files(files, context->item_path);
-    if (outdated_files.empty()) {
-      download_workshop_file(workshop_json, context);
-      download_active = false;
-      resolve_requires_download(context, false);
-      return;
-    }
-
-    resolve_requires_download(context, true);
-
-    size_t total_download_size = 0;
-    for (const updater::file_info &file : outdated_files) {
-      total_download_size += file.size;
-    }
-    const double size_gb =
-        static_cast<double>(total_download_size) / (1024.0 * 1024.0 * 1024.0);
-
-    const std::shared_ptr<std::promise<bool>> answer =
-        std::make_shared<std::promise<bool>>();
-    std::future<bool> accepted = answer->get_future();
-    imgui_overlay::show_confirmation(
-        std::format("FastDL - {} Download", game::toString(context->type)),
-        utils::string::va(
-            "You don't have this content. Would you like to download "
-            "it?\nName: %s\nDownload size: %.2f GB",
-            context->item_name.data(), size_gb),
-        [answer] { answer->set_value(true); },
-        [answer] { answer->set_value(false); });
-
-    if (!accepted.get()) {
-      throw download_is_cancelled();
-    }
-
-    if (!utils::io::directory_exists(context->item_path)) {
-      utils::io::create_directory(context->item_path);
-    }
-
-    fastdl_ui ui{};
-    ui.update_files(outdated_files);
-    download_files(outdated_files, context, ui);
-    download_workshop_file(workshop_json, context);
-
-    ui.done_update();
-
-    download_active = false;
-
-    if (context->success_callback) {
-      context->success_callback();
-    }
-  } catch (const download_is_cancelled &) {
-    resolve_requires_download(context, true);
-    download_active = false;
-    show_ingame_error("Download was cancelled.");
-  } catch (const std::exception &e) {
-    resolve_requires_download(context, true);
-    download_active = false;
-    show_ingame_error(e.what());
-    if (context->failure_callback) {
-      context->failure_callback();
-    }
-  }
-}
-} // namespace
-
-bool start_download(const std::shared_ptr<download_context> context) {
-  bool expected = false;
-  std::future<bool> requires_download_fut =
-      context->requires_download.get_future();
-
-  if (download_active.compare_exchange_strong(expected, true)) {
-    scheduler::once([context]() { perform_download(context); },
-                    scheduler::pipeline::async);
-    return requires_download_fut.get();
-  }
-
-  return true;
-}
-
-void cancel_download() { download_cancelled.store(true); }
-
-bool is_downloading() { return download_active; }
-
-fastdl_ui::fastdl_ui() = default;
-fastdl_ui::~fastdl_ui() = default;
-
-void fastdl_ui::update_files(const std::vector<updater::file_info> &files) {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-  this->total_files_ = files;
-  this->downloaded_files_.clear();
-  this->downloading_files_.clear();
-
-  std::this_thread::sleep_for(std::chrono::milliseconds(200));
-}
-
-void fastdl_ui::done_update() {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-
-  this->update_file_name();
-
-  this->total_files_.clear();
-  this->downloaded_files_.clear();
-  this->downloading_files_.clear();
-
-  imgui_overlay::clear();
-
-  std::this_thread::sleep_for(std::chrono::milliseconds(200));
-}
-
-void fastdl_ui::begin_file(const updater::file_info &file) {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-
-  this->file_progress(file, 0);
-  this->update_file_name();
-}
-
-void fastdl_ui::end_file(const updater::file_info &file) {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-
-  this->downloaded_files_.emplace_back(file);
-  const downloadingFilesMap_t::iterator entry =
-      this->downloading_files_.find(file.name);
-  if (entry != this->downloading_files_.end()) {
-    this->downloading_files_.erase(entry);
-  }
-
-  this->update_progress();
-  this->update_file_name();
-}
-
-void fastdl_ui::file_progress(const updater::file_info &file,
-                              const size_t progress) {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-
-  this->downloading_files_[file.name] = {progress, file.size};
-  this->update_progress();
-}
-
-void fastdl_ui::update_progress() {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-  const size_t downloaded = this->get_downloaded_size();
-  const size_t tot = this->get_total_size();
-
-  const float spd = this->speed_.update(downloaded);
-  ui.active = true;
-  ui.item_name = "FastDL";
-  ui.downloaded_bytes = downloaded;
-  ui.total_bytes = tot;
-  ui.speed_bps = spd;
-  ui.eta_seconds = this->speed_.eta(tot, downloaded);
-  ui.status_line = utils::string::va(
-      "File %zu/%zu: %s", this->get_downloaded_files() + 1,
-      this->get_total_files(), this->current_filename_.c_str());
-  ui.on_cancel = [] { cancel_download(); };
-  imgui_overlay::update(ui);
-}
-
-void fastdl_ui::update_file_name() {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-
-  this->current_filename_ = this->get_relevant_file_name();
-}
-
-size_t fastdl_ui::get_total_size() const {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-
-  size_t total_size = 0;
-  for (const updater::file_info &file : this->total_files_) {
-    total_size += file.size;
-  }
-
-  return total_size;
-}
-
-size_t fastdl_ui::get_downloaded_size() const {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-
-  size_t downloaded_size = 0;
-  for (const updater::file_info &file : this->downloaded_files_) {
-    downloaded_size += file.size;
-  }
-
-  for (const downloadingFilesMap_t::value_type &file :
-       this->downloading_files_) {
-    downloaded_size += file.second.first;
-  }
-
-  return downloaded_size;
-}
-
-size_t fastdl_ui::get_total_files() const {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-  return this->total_files_.size();
-}
-
-size_t fastdl_ui::get_downloaded_files() const {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-  return this->downloaded_files_.size();
-}
-
-std::string fastdl_ui::get_relevant_file_name() const {
-  std::scoped_lock<std::recursive_mutex> _{this->mutex_};
-
-  std::string name{};
-  size_t smallest = std::numeric_limits<size_t>::max();
-
-  for (const downloadingFilesMap_t::value_type &file :
-       this->downloading_files_) {
-    const size_t max_size = file.second.second;
-    if (max_size < smallest) {
-      smallest = max_size;
-      name = file.first;
-    }
-  }
-
-  if (name.empty() && !this->downloaded_files_.empty()) {
-    name = this->downloaded_files_.back().name;
-  }
-
-  return name;
-}
-
-namespace {
-std::filesystem::path content_folder(const char *zone_path) {
-  if (zone_path == nullptr || zone_path[0] == NULL) {
-    return {};
-  }
-  std::filesystem::path folder(zone_path);
-  if (utils::string::to_lower(folder.filename().string()) == "zone") {
-    folder = folder.parent_path();
-  }
-  std::error_code ec;
-  return std::filesystem::is_directory(folder, ec) ? folder
-                                                   : std::filesystem::path{};
-}
-
-void write_manifest(const std::filesystem::path &folder,
-                    const std::string &url_path) {
-  rapidjson::StringBuffer buffer;
-  rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-  writer.StartArray();
-  size_t count = 0;
-  std::error_code ec;
-  for (std::filesystem::recursive_directory_iterator it(folder, ec), end;
-       !ec && it != end; it.increment(ec)) {
-    std::error_code file_ec;
-    if (!it->is_regular_file(file_ec)) {
-      continue;
-    }
-    const std::string name =
-        std::filesystem::relative(it->path(), folder, file_ec).generic_string();
-    if (file_ec || utils::string::to_lower(name) == "manifest.json") {
-      continue;
-    }
-    std::ifstream file(it->path(), std::ios::binary);
-    writer.StartArray();
-    writer.String(name.c_str());
-    writer.Int64(static_cast<int64_t>(it->file_size(file_ec)));
-    writer.String(get_hash(file).c_str());
-    writer.EndArray();
-    ++count;
-  }
-  writer.EndArray();
-
-  const std::filesystem::path manifest =
-      (folder / "manifest.json").make_preferred();
-  if (!utils::io::write_file(manifest, buffer.GetString(), false)) {
-    printf("FastDL: failed to write %s\n", manifest.string().c_str());
+void finish(const job_ptr &job, const download_result &result) {
+  if (job->replaced) {
     return;
   }
-  printf("FastDL: wrote %s (%zu files)\nUpload that folder so it is reachable "
-         "at <sv_wwwBaseURL>/%s/\n",
-         manifest.string().c_str(), count, url_path.c_str());
-}
+  const auto fail = [&job](const std::string &title, const std::string &text) {
+    printf("[ FastDL ] %s: %s\n", title.c_str(), text.c_str());
+    toast::error(title, text);
+    job->done(sync_result::stopped);
+  };
+  if (result.outcome == download_outcome::cancelled) {
+    fail("Download stopped", "Join again to continue where it stopped.");
+    return;
+  }
+  if (result.outcome == download_outcome::failed) {
+    fail("Download failed", result.error);
+    return;
+  }
 
-void generate_manifests() {
-  bool wrote = false;
-  const std::string mod_id = workshop::get_mod_publisher_id();
-  if (!mod_id.empty() && mod_id != "usermaps") {
-    for (uint32_t i = 0; i < game::ugc::modsPool.count; ++i) {
-      const game::ugc::UGCItem &mod = game::ugc::modsPool.data[i];
-      if (mod_id == mod.publisherId) {
-        const std::filesystem::path folder =
-            content_folder(mod.absolutePathZoneFiles);
-        if (!folder.empty()) {
-          write_manifest(folder, "mods/" + mod_id);
-          wrote = true;
-        }
-        break;
-      }
+  bool changed = false;
+  bool reload = false;
+  for (size_t i = 0; i < result.items.size(); ++i) {
+    const item_result &item = result.items[i];
+    if (!item.available) {
+      continue;
+    }
+    changed |= item.changed;
+    if (item.changed ||
+        !same_folder(active_folder(job->content.items[i]), item.folder)) {
+      workshop::prefer_folder(item.folder);
+      reload = true;
     }
   }
-
-  const game::ugc::UGCItem &usermap = *game::ugc::active_usermap;
-  const std::filesystem::path map_folder =
-      content_folder(usermap.absolutePathZoneFiles);
-  std::error_code ec;
-  if (usermap.internalName[0] && !map_folder.empty() &&
-      !std::filesystem::equivalent(map_folder, game::get_game_path(), ec)) {
-    write_manifest(map_folder, std::string("usermaps/") + usermap.internalName);
-    wrote = true;
+  if (is_in_match() && !job->started_in_match) {
+    // They found something else to play in the meantime
+    workshop::request_content_reload(job->content.server_name);
+    job->done(sync_result::stopped);
+    return;
   }
+  if (reload) {
+    game::ugc::UGC_LoadPools_Impl();
+  }
+  job->done(changed ? sync_result::updated : sync_result::unchanged);
+}
 
-  if (!wrote) {
-    printf("FastDL: no mod or custom map is loaded\n");
+void run(const job_ptr &job) {
+  const std::stop_token stop = job->stop.get_token();
+  download_result result;
+  {
+    const auto reporter = std::make_shared<progress_reporter>(job);
+    download_request &request = job->request;
+    request.hashes = &hashes();
+    request.report = [reporter](const download_progress &progress) {
+      (*reporter)(progress);
+    };
+    request.allow_libraries = [&](const std::vector<std::string> &libraries) {
+      return ask_about_libraries(libraries, job->content.server_name, stop);
+    };
+    request.release_folder = [&](const std::filesystem::path &folder) {
+      return unload_content(folder, stop);
+    };
+    result = download_content(request, stop);
+    request.report = {};
+  }
+  scheduler::once([job, result] { finish(job, result); },
+                  scheduler::pipeline::main);
+}
+
+void work(const std::stop_token &stop) {
+  while (true) {
+    job_ptr job;
+    {
+      std::unique_lock lock(jobs_mutex);
+      if (!job_added.wait(lock, stop, [] { return next_job != nullptr; })) {
+        return;
+      }
+      job = std::exchange(next_job, nullptr);
+      current_job = job;
+    }
+    run(job);
+    const std::lock_guard lock(jobs_mutex);
+    current_job = nullptr;
+  }
+}
+
+void replace(const job_ptr &job) {
+  if (job) {
+    job->replaced = true;
+    job->stop.request_stop();
   }
 }
 } // namespace
 
-class component final : public generic_component {
+void sync(server_content content, std::function<void(sync_result)> done) {
+  std::erase_if(content.items, [](const server_item &item) {
+    return !is_safe_name(item.name) || item.name.contains('/');
+  });
+  std::erase_if(content.base_urls, [](const std::string &url) {
+    return !url.starts_with("http://") && !url.starts_with("https://");
+  });
+  for (std::string &url : content.base_urls) {
+    while (url.ends_with('/')) {
+      url.pop_back();
+    }
+  }
+
+  job_ptr job;
+  if (!content.items.empty() && !content.base_urls.empty() &&
+      cl_wwwDownload.get_bool()) {
+    job = std::make_shared<sync_job>();
+    job->request.base_urls = content.base_urls;
+    job->request.staging = game::get_game_path() / "fastdl_downloads";
+    for (const server_item &item : content.items) {
+      job->request.items.push_back(make_item(item));
+    }
+    job->content = std::move(content);
+    job->done = done;
+    job->started_in_match = is_in_match();
+  }
+
+  {
+    const std::lock_guard lock(jobs_mutex);
+    replace(current_job);
+    replace(next_job);
+    next_job = job;
+    if (job && !worker.joinable()) {
+      worker = std::jthread(work);
+    }
+  }
+  if (job) {
+    job_added.notify_one();
+  } else {
+    done(sync_result::unchanged);
+  }
+}
+
+bool is_syncing() {
+  const std::lock_guard lock(jobs_mutex);
+  return current_job != nullptr || next_job != nullptr;
+}
+
+class component final : public client_component {
   DEFINE_COMPONENT_NAME("fastdl");
 
 public:
   void post_unpack() override {
-    command::add("fastdl_manifest", generate_manifests);
+    cl_wwwDownload = game::register_dvar_bool(
+        "cl_wwwDownload", true, game::dvarFlags_e::ARCHIVE,
+        "Download missing and outdated maps and mods from the server");
+    command::add("fastdl_cancel", [] { downloads_ui::cancel(); });
   }
-  void pre_destroy() override { cancel_download(); }
+
+  void pre_destroy() override {
+    {
+      const std::lock_guard lock(jobs_mutex);
+      replace(current_job);
+      replace(next_job);
+      next_job = nullptr;
+    }
+    if (worker.joinable()) {
+      worker.request_stop();
+      worker.join();
+    }
+  }
 };
 } // namespace fastdl
 

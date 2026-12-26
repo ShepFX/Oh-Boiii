@@ -12,13 +12,14 @@
 #include <utils/io.hpp>
 #include <utils/string.hpp>
 
+#include <component/downloads_ui.hpp>
 #include <component/fastdl.hpp>
-#include <component/imgui_overlay.hpp>
 #include <component/network.hpp>
 #include <component/party.hpp>
 #include <component/path.hpp>
 #include <component/scheduler.hpp>
 #include <component/toast.hpp>
+#include <fastdl/content.hpp>
 
 #include <game/impl/db/xzone/xzone.hpp>
 #include <game/impl/lua/lua.hpp>
@@ -850,24 +851,11 @@ std::atomic<bool> launcher_downloading{false};
 
 bool is_any_download_active() {
   return downloading_workshop_item.load() || launcher_downloading.load() ||
-         fastdl::is_downloading();
+         fastdl::is_syncing();
 }
 
 static std::mutex reconnect_mutex;
-static std::string pending_mod_reconnect_address;
 static std::string pending_download_reconnect_address;
-
-void set_pending_mod_reconnect(const std::string_view &address) {
-  std::scoped_lock lock(reconnect_mutex);
-  pending_mod_reconnect_address = address;
-}
-
-std::string get_pending_mod_reconnect() {
-  std::scoped_lock lock(reconnect_mutex);
-  std::string addr = std::move(pending_mod_reconnect_address);
-  pending_mod_reconnect_address.clear();
-  return addr;
-}
 
 void set_pending_download_reconnect(const std::string_view &address) {
   std::scoped_lock lock(reconnect_mutex);
@@ -883,6 +871,37 @@ std::string get_pending_download_reconnect() {
   const std::string addr = std::move(pending_download_reconnect_address);
   pending_download_reconnect_address.clear();
   return addr;
+}
+
+static std::mutex preferred_mutex;
+static std::vector<std::filesystem::path> preferred_folders;
+
+void prefer_folder(const std::filesystem::path &folder) {
+  std::scoped_lock lock(preferred_mutex);
+  // The last one wins between two copies of the same content
+  std::erase(preferred_folders, folder);
+  preferred_folders.insert(preferred_folders.begin(), folder);
+}
+
+void apply_preferred_folders(game::ugc::ExtendedUGCPool &pool) {
+  std::scoped_lock lock(preferred_mutex);
+  // The game takes the first match in the pool
+  game::ugc::UGCItem *next = pool.data;
+  game::ugc::UGCItem *const end = pool.data + pool.count;
+  for (const std::filesystem::path &folder : preferred_folders) {
+    game::ugc::UGCItem *const found =
+        std::find_if(next, end, [&folder](const game::ugc::UGCItem &item) {
+          std::error_code ec;
+          return item.absolutePathZoneFiles[0] &&
+                 std::filesystem::equivalent(
+                     fastdl::content_root(item.absolutePathZoneFiles), folder,
+                     ec);
+        });
+    if (found != end) {
+      std::rotate(next, found, found + 1);
+      ++next;
+    }
+  }
 }
 
 uint64_t compute_folder_size_bytes(const std::filesystem::path &folder) {
@@ -1110,7 +1129,8 @@ std::uint64_t newest_write_time(const std::filesystem::path &folder) {
 
 void warn_if_outdated(const std::string &id, const std::string &title,
                       const std::filesystem::path &folder) {
-  if (!utils::string::is_numeric(id)) {
+  // With FastDL players get the server's version, whatever it is
+  if (!utils::string::is_numeric(id) || fastdl::hosted_port() != 0) {
     return;
   }
   std::thread([=] {
@@ -1215,84 +1235,29 @@ workshop_info get_steam_workshop_info(const std::string_view &workshop_id) {
 
 void offer_download(game::ZoneType zoneType, const std::string_view &name,
                     const std::string_view &workshop_id) {
-  const workshop_info info = get_steam_workshop_info(workshop_id);
-  std::string message =
-      std::format("{}  '{}' was not found.\n", game::toString(zoneType), name);
-  if (name != workshop_id)
-    message += std::format("Workshop ID: {}\n", workshop_id);
-  if (!info.title.empty())
-    message += "Title: " + info.title + "\n";
-  if (info.file_size > 0)
-    message += "Size: " + human_readable_size(info.file_size) + "\n";
-  message += "\nDo you want to download it from the Steam Workshop?";
-  imgui_overlay::show_confirmation(
-      std::format("Download {}?", game::toString(zoneType)), message,
-      [id = std::string(workshop_id), zoneType] {
-        start_download(id, zoneType);
-      });
-}
-
-bool valid_workshop_name(const std::string_view &name) {
-  return std::ranges::all_of(name, [](unsigned char c) {
-    return std::isalnum(c) || c == '_' || c == '-';
-  });
-}
-
-bool start_fastdl(game::ZoneType zoneType, const std::string_view &name,
-                  const std::string_view &workshop_id,
-                  const std::string_view &base_uri,
-                  std::function<void()> failure_callback = {}) {
-  if (valid_workshop_name(name)) {
-    std::string_view base = base_uri;
-    while (base.ends_with('/')) {
-      base.remove_suffix(1);
-    }
-    const std::string folder =
-        std::format("{}s/{}", game::toString(zoneType), name);
-
-    std::shared_ptr<fastdl::download_context> context =
-        std::make_shared<fastdl::download_context>();
-
-    context->item_name = name;
-    context->pub_id = workshop_id.empty() ? name : workshop_id;
-    context->item_path = std::filesystem::absolute(folder).lexically_normal();
-    context->content_tree_uri = std::format("{}/{}", base, folder);
-    context->type = zoneType;
-    context->failure_callback = std::move(failure_callback);
-    context->success_callback = [title = std::string(name)] {
-      scheduler::once(
-          [title] {
-            game::ugc::UGC_LoadPools_Impl();
-            const std::string reconnect = get_pending_download_reconnect();
-            if (reconnect.empty()) {
-              toast::success("Download finished", title + " is ready.");
-              return;
-            }
-            imgui_overlay::show_confirmation(
-                "Download Complete",
-                title +
-                    " downloaded successfully!\n\nDo you want to connect to "
-                    "the server?",
-                [reconnect] {
-                  game::cbuf::Cbuf_AddText(
-                      game::LOCAL_CLIENT_0,
-                      utils::string::va("connect %s\n", reconnect.c_str()));
-                });
-          },
-          scheduler::pipeline::main);
-    };
-    printf("[ Workshop ] Server has FastDL, attempting download for %s from "
-           "%s\n",
-           context->item_name.c_str(), context->content_tree_uri.c_str());
-    return fastdl::start_download(context);
-  }
-  failure_callback();
-  return true;
+  // Steam can take a while to answer, so not on the main thread
+  scheduler::once(
+      [zoneType, name = std::string(name), id = std::string(workshop_id)] {
+        const workshop_info info = get_steam_workshop_info(id);
+        std::string message = std::format("{}  '{}' was not found.\n",
+                                          game::toString(zoneType), name);
+        if (name != id)
+          message += std::format("Workshop ID: {}\n", id);
+        if (!info.title.empty())
+          message += "Title: " + info.title + "\n";
+        if (info.file_size > 0)
+          message += "Size: " + human_readable_size(info.file_size) + "\n";
+        message += "\nDo you want to download it from the Steam Workshop?";
+        downloads_ui::show_confirmation(
+            std::format("Download {}?", game::toString(zoneType)), message,
+            [id, zoneType] { start_download(id, zoneType); });
+      },
+      scheduler::pipeline::async);
 }
 
 bool is_busy_downloading() {
   if (downloading_workshop_item.load() || launcher_downloading.load() ||
-      fastdl::is_downloading()) {
+      fastdl::is_syncing()) {
     scheduler::once(
         [] {
           game::ui::UI_OpenErrorPopupWithMessage(
@@ -1306,90 +1271,23 @@ bool is_busy_downloading() {
   return false;
 }
 
-void report_version_mismatch(game::ZoneType zoneType,
-                             const std::string_view &name,
-                             const std::string_view &workshop_id,
-                             const uint64_t local_built,
-                             const uint64_t server_built) {
-  const std::string what =
-      std::format("{} '{}'", game::toString(zoneType), name);
-  if (local_built && server_built > local_built &&
-      utils::string::is_numeric(workshop_id.data())) {
-    const std::string id(workshop_id);
-    imgui_overlay::show_confirmation(
-        std::format("{} update needed", game::toString(zoneType)),
-        std::format("This server runs a newer version of the {} than "
-                    "yours.\n\nDownload the latest version from the Workshop "
-                    "now?",
-                    what),
-        [id, zoneType] { start_download(id, zoneType); });
-    return;
-  }
-
-  std::string message;
-  if (local_built && server_built > local_built) {
-    message = std::format("This server runs a newer version of the {} than "
-                          "yours. Get the updated version to join.",
-                          what);
-  } else if (server_built && local_built > server_built) {
-    message = std::format("This server runs an older version of the {} than "
-                          "yours. The server owner needs to update it before "
-                          "you can join.",
-                          what);
-  } else {
-    message = std::format("Your files for the {} don't match this server's. "
-                          "Reinstall it to fix this.",
-                          what);
-  }
-  scheduler::once(
-      [message] {
-        game::ui::UI_OpenErrorPopupWithMessage(
-            game::LOCAL_CLIENT_0, game::errorCode::UI, message.c_str());
-      },
-      scheduler::pipeline::main);
+bool is_stock_map(const std::string_view &mapname) {
+  return is_official_map(mapname);
 }
 
 bool check_valid_usermap_id(const std::string_view &mapname,
                             const std::string_view &pub_id,
-                            const std::string_view &workshop_id,
-                            const std::string_view &base_uri) {
+                            const std::string_view &workshop_id) {
   if (is_official_map(mapname.data())) {
     if (!DB_ValidFastFile(mapname.data(), 0)) {
       queue_dlc_popup(mapname);
       return false;
     }
   } else {
-
-    if (downloading_workshop_item.load() || launcher_downloading.load() ||
-        fastdl::is_downloading()) {
-      scheduler::once(
-          [] {
-            game::ui::UI_OpenErrorPopupWithMessage(
-                game::LOCAL_CLIENT_0, game::errorCode::UI,
-                "You are already downloading a map in the background. You can "
-                "download only one item at a time.");
-          },
-          scheduler::pipeline::main);
-      return false;
-    }
-
-    if (!base_uri.empty()) {
-      std::function<void()> failure_callback = {};
-      if (utils::string::is_numeric(mapname.data())) {
-        failure_callback = [mapname] {
-          offer_download(game::ZoneType::USERMAP, mapname, mapname);
-        };
-      } else if (!workshop_id.empty() &&
-                 utils::string::is_numeric(workshop_id.data())) {
-        failure_callback = [mapname, workshop_id] {
-          offer_download(game::ZoneType::USERMAP, mapname, workshop_id);
-        };
-      }
-      return !start_fastdl(game::ZoneType::USERMAP, mapname, workshop_id,
-                           base_uri, failure_callback);
-    }
-
     if (!has_usermap(mapname.data())) {
+      if (is_busy_downloading()) {
+        return false;
+      }
       if (utils::string::is_numeric(mapname.data())) {
         offer_download(game::ZoneType::USERMAP, mapname, mapname);
       } else if (!workshop_id.empty() &&
@@ -1402,9 +1300,9 @@ bool check_valid_usermap_id(const std::string_view &mapname,
               game::ui::UI_OpenErrorPopupWithMessage(
                   game::LOCAL_CLIENT_0, game::errorCode::UI,
                   utils::string::va(
-                      "Missing usermap: %s\n\nThis server did not provide "
-                      "FastDL\n\nSubscribe on Steam "
-                      "Workshop, or ask the server to set sv_wwwBaseURL.",
+                      "Missing usermap: %s\n\nThis server doesn't offer it "
+                      "as a download. Subscribe to it on the Steam Workshop, "
+                      "or ask the server owner to turn on sv_wwwDownload.",
                       name_copy.c_str()));
             },
             scheduler::pipeline::main);
@@ -1441,27 +1339,14 @@ void offer_mod_from_workshop(const std::string &mod,
 }
 
 bool check_valid_mod_id(const std::string_view &mod,
-                        const std::string_view &workshop_id,
-                        const std::string_view &base_uri) {
-  if (!mod.empty() && mod != "usermaps") {
-    if (!is_busy_downloading()) {
-      const std::string mod_copy(mod);
-      const std::string id_copy(workshop_id);
-      if (base_uri.empty()) {
-        if (!has_mod(mod)) {
-          offer_mod_from_workshop(mod_copy, id_copy);
-          return false;
-        }
-      } else {
-        return !start_fastdl(game::ZoneType::MOD, mod, workshop_id, base_uri,
-                             [id_copy, mod_copy]() {
-                               offer_mod_from_workshop(mod_copy, id_copy);
-                             }) &&
-               has_mod(mod);
-      }
-    }
+                        const std::string_view &workshop_id) {
+  if (mod.empty() || mod == "usermaps" || has_mod(mod)) {
+    return true;
   }
-  return true;
+  if (!is_busy_downloading()) {
+    offer_mod_from_workshop(std::string(mod), std::string(workshop_id));
+  }
+  return false;
 }
 
 bool mod_load_requires_fs_reinitialization(const std::string_view &mod_name) {
@@ -1530,13 +1415,21 @@ void com_error_missing_map_stub(const char *file, int line,
            "download\n",
            addr_copy.c_str());
 
-    scheduler::once(
-        [addr_copy] {
+    const auto deadline = std::chrono::steady_clock::now() + 60s;
+    scheduler::schedule(
+        [addr_copy, deadline] {
+          if (std::chrono::steady_clock::now() > deadline) {
+            return scheduler::COND_END;
+          }
+          if (!game::com::Com_IsRunningUILevel() || are_xzones_loading()) {
+            return scheduler::COND_CONTINUE;
+          }
           game::cbuf::Cbuf_AddText(
               game::LOCAL_CLIENT_0,
               utils::string::va("connect %s\n", addr_copy.c_str()));
+          return scheduler::COND_END;
         },
-        scheduler::pipeline::main, 3s);
+        scheduler::pipeline::main, 500ms);
 
     game::com::Com_Error_(file, line, code, "%s",
                           "You don't have this map. Reconnecting to download "

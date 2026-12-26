@@ -106,6 +106,8 @@ inline void UGC_LoadPool_Patches(ExtendedUGCPool *pool, ZoneType zoneType) {
       workshop::load_workshop_data(&ugc);
     }
   }
+
+  workshop::apply_preferred_folders(*pool);
 }
 
 void UGC_LoadPool_Impl(ExtendedUGCPool *pool, ZoneType zoneType) {

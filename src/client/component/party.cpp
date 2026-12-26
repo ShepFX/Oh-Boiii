@@ -5,6 +5,7 @@
 
 #include "auth.hpp"
 #include "command.hpp"
+#include "fastdl.hpp"
 #include "friends.hpp"
 #include "game/impl/ugc/ugc.hpp"
 #include "nat.hpp"
@@ -622,33 +623,61 @@ void handle_connect_query_response(const bool success,
       static_cast<game::eModes>(std::atoi(playmode.data()));
   // const game::XUID xuid = strtoull(info.get("xuid").data(), nullptr, 16);
 
-  // Stock maps have no usermap entry, so the id stays empty
-  const game::ugc::OptionalUGCItemRef usermap_item =
-      game::ugc::UGC_GetUsermapByInternalName(mapname);
-  const std::string usermap_id =
-      usermap_item.has_value() ? usermap_item->get().publisherId : "";
   const std::string addr_str = target.toString();
+  const auto join = [=] {
+    // Stock maps have no usermap entry, so the id stays empty
+    const game::ugc::OptionalUGCItemRef usermap_item =
+        game::ugc::UGC_GetUsermapByInternalName(mapname);
+    const std::string usermap_id =
+        usermap_item.has_value() ? usermap_item->get().publisherId : "";
+
+    if (mapname == "core_frontend" ||
+        (workshop::check_valid_usermap_id(mapname, usermap_id, workshop_id) &&
+         workshop::check_valid_mod_id(mod_id, {}))) {
+      connect_in_mode(target, mode, mapname, gametype, usermap_id, mod_id,
+                      lobby);
+    } else {
+      printf("Connect failed: Missing or invalid workshop/map dependencies for "
+             "server %s.\n",
+             addr_str.c_str());
+      toast::show("Connect failed", "Missing workshop/map dependencies",
+                  "t7_icon_connect_overlays");
+      // Save download reconnect
+      workshop::set_pending_download_reconnect(addr_str);
+    }
+  };
+
+  fastdl::server_content content{};
+  content.server_name = info.get("hostname");
+  if (!base_uri.empty()) {
+    content.base_urls.push_back(base_uri);
+  }
+  const int32_t fastdl_port = atoi(info.get("fastdl_port").data());
+  if (fastdl_port > 0 && fastdl_port <= 0xFFFF &&
+      network::is_ip_address(target)) {
+    content.base_urls.push_back(
+        std::format("http://{}.{}.{}.{}:{}", target.ipv4.a, target.ipv4.b,
+                    target.ipv4.c, target.ipv4.d, fastdl_port));
+  }
+  if (mapname != "core_frontend" && !workshop::is_stock_map(mapname)) {
+    content.items.push_back({game::ZoneType::USERMAP, mapname, workshop_id});
+  }
+  if (!mod_id.empty() && mod_id != "usermaps") {
+    content.items.push_back({game::ZoneType::MOD, mod_id, mod_id});
+  }
+
   scheduler::once(
       [=] {
-        // Always save latest address for mod reconnect (mod unload/reload)
-        workshop::set_pending_mod_reconnect(addr_str);
-
-        if (mapname == "core_frontend" ||
-            (workshop::check_valid_usermap_id(mapname, usermap_id, workshop_id,
-                                              base_uri) &&
-             workshop::check_valid_mod_id(mod_id, {}, base_uri))) {
-          connect_in_mode(target, mode, mapname, gametype, usermap_id, mod_id,
-                          lobby);
-        } else {
-          const char *msg = utils::string::va(
-              "Missing or invalid workshop/map dependencies for server %s.",
-              addr_str.c_str());
-          printf("Connect failed: %s\n", msg);
-          toast::show("Connect failed", "Missing workshop/map dependencies",
-                      "t7_icon_connect_overlays");
-          // Save download reconnect
-          workshop::set_pending_download_reconnect(addr_str);
-        }
+        fastdl::sync(content, [=](const fastdl::sync_result result) {
+          if (result == fastdl::sync_result::unchanged) {
+            join();
+          } else if (result == fastdl::sync_result::updated) {
+            // The match may have moved on during the download
+            game::cbuf::Cbuf_AddText(
+                game::LOCAL_CLIENT_0,
+                utils::string::va("connect %s\n", addr_str.c_str()));
+          }
+        });
       },
       scheduler::pipeline::main);
 }

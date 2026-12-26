@@ -1,46 +1,67 @@
 # FastDL
 
-FastDL lets players download your server's mod or custom map straight from your
-own web server, so it doesn't need to be on the Steam Workshop.
+Players who join a dedicated server get its custom map and mod straight from
+that server. There's no website to set up, and nothing to click: they join, the
+missing or outdated files download, and they're in.
 
-## Server config
+## Server owners
 
-```cfg
-set sv_wwwBaseURL "http://your-ip-or-domain:8080/"
-set sv_wwwDownload "1"
-```
+It's on by default. Open the server's port for **TCP** as well as UDP, for
+example TCP and UDP 27017 for a server on port 27017.
 
-Use an address players can reach. `127.0.0.1` only works for players on the same
-PC as the server.
+The server shares the mod and the custom map it's running, whether they come
+from its `mods` and `usermaps` folders or from the Steam Workshop. The first
+time, it needs a moment to go through the files. Players who join during that
+time wait for it.
 
-## Make the manifest
+| Setting          | Default | What it does                                                          |
+| ---------------- | ------- | --------------------------------------------------------------------- |
+| `sv_wwwDownload` | `1`     | Turns downloads on or off.                                            |
+| `sv_wwwPort`     | `0`     | TCP port for downloads. `0` uses the number of the game's port.       |
+| `sv_wwwMaxRate`  | `0`     | Limit for all downloads together, in KB per second. `0` is no limit.  |
+| `sv_wwwBaseURL`  |         | Your own web server, tried before the game server. See further below. |
 
-Start the server with your mod or map loaded, then type this in the server
-console:
+If you change files while the server is running, it notices within a minute. Use
+`fastdl_refresh` to have it look right away.
 
-```
-fastdl_manifest
-```
+### What gets shared
 
-It writes a `manifest.json` into the mod folder and the custom map folder. Run
-it again every time you update the files.
+Only what players need: zone files, sounds, images, videos, fonts, Lua files,
+DLLs, `workshop.json` and the asset limit lists. Configs, logs, loose GSC
+scripts and anything else stay on the server, and the console lists what was
+left out. Players can't ask for any other file.
 
-## Upload
+### Using your own web server
 
-Put the folders on your web server like this:
+A web server or CDN takes the load off a busy game server.
 
-```
-<sv_wwwBaseURL>/mods/<mod folder>/manifest.json
-<sv_wwwBaseURL>/mods/<mod folder>/zone/...
-<sv_wwwBaseURL>/usermaps/<map name>/manifest.json
-<sv_wwwBaseURL>/usermaps/<map name>/zone/...
-```
+1. Start the server with the mod or map loaded and type `fastdl_manifest` in its
+   console. This writes a `manifest.json` into the content's folder. Do this
+   again every time you update the files.
+2. Upload the folders like this:
 
-The folder names must match the mod and map names the server is running.
+   ```
+   <sv_wwwBaseURL>/mods/<mod folder>/...
+   <sv_wwwBaseURL>/usermaps/<map name>/...
+   ```
 
-## What players see
+3. Set the address, which players have to be able to reach:
 
-- Missing mod or map: they're asked to download it, then asked to reconnect.
-- Outdated copy: they're asked to update it from your server.
-- No manifest on your web server: they get the Workshop download instead, like
-  before.
+   ```cfg
+   set sv_wwwBaseURL "https://example.com/bo3"
+   ```
+
+Players get the files from the game server if the web server doesn't have them.
+
+## Players
+
+- Only files that are missing or different are downloaded. A Workshop
+  subscription that matches the server's version is used as it is, and Steam's
+  files are never changed.
+- A download that stops, for whatever reason, continues where it was the next
+  time you join.
+- If a mod has DLLs, you're asked first, as those can do anything on your PC.
+- Set `cl_wwwDownload 0` to turn this off. `fastdl_cancel` in the console stops
+  a download, as does the button in the panel.
+- If a server doesn't offer downloads, you're asked whether to get the content
+  from the Steam Workshop.

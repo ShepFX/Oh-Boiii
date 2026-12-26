@@ -5,6 +5,7 @@
 #include <steam/steam.hpp>
 
 #include "auth.hpp"
+#include "fastdl.hpp"
 #include "nat.hpp"
 #include "network.hpp"
 #include "network_password.hpp"
@@ -51,9 +52,9 @@ struct component final : generic_component {
 
   void post_unpack() override {
 
-    game::sv_wwwDownload = game::register_dvar_bool("sv_wwwDownload", false,
-                                                    game::dvarFlags_e::NONE,
-                                                    "Enable http downloads");
+    game::sv_wwwDownload = game::register_dvar_bool(
+        "sv_wwwDownload", true, game::dvarFlags_e::NONE,
+        "Let players download the server's maps and mods");
     game::sv_wwwDlDisconnected = game::register_dvar_bool(
         "sv_wwwDlDisconnected", true, game::dvarFlags_e::NONE,
         "Should clients stay connected while downloading?");
@@ -130,6 +131,7 @@ struct component final : generic_component {
                std::to_string(*game::level::level_rounds_played));
       info.set("shortversion", SHORTVERSION);
 
+      info.set("fastdl_port", std::to_string(fastdl::hosted_port()));
       info.set("sv_wwwBaseURL", game::fastdl_uri().value_or(""));
       info.set("sv_wwwBaseUrl", game::fastdl_uri().value_or(""));
       const std::string_view usermapId = game::ugc::active_usermap->publisherId;

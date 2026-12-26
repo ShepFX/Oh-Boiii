@@ -5,10 +5,10 @@
 
 #include <component/currency.hpp>
 #include <component/discord.hpp>
+#include <component/downloads_ui.hpp>
 #include <component/friends.hpp>
 #include <component/getinfo.hpp>
 #include <component/gpu.hpp>
-#include <component/imgui_overlay.hpp>
 #include <component/lua/lua_state.hpp>
 #include <component/name.hpp>
 #include <component/network.hpp>
@@ -445,7 +445,7 @@ luaReturnCount_e setworkshopcover(lua_State *luaVM) {
 
 luaReturnCount_e getworkshopdownload(lua_State *luaVM) {
   return call(luaVM, []() -> table {
-    const auto state = imgui_overlay::get_state();
+    const auto state = downloads_ui::get_state();
     table row{};
     row.set("active", state.active);
     row.set("id", workshop::queue::current_id());
@@ -464,6 +464,40 @@ luaReturnCount_e getworkshopdownload(lua_State *luaVM) {
   });
 }
 
+// What the downloads UI script should show right now
+luaReturnCount_e polldownloads(lua_State *luaVM) {
+  return call(luaVM, [](const bool can_ask) -> table {
+    downloads_ui::native_ui_polled(can_ask);
+    table row{};
+    const downloads_ui::download_state state = downloads_ui::get_state();
+    row.set("active", state.active && !state.hidden);
+    row.set("title", state.item_name);
+    row.set("status", state.status_line);
+    row.set("done", static_cast<double>(state.downloaded_bytes));
+    row.set("total", static_cast<double>(state.total_bytes));
+    row.set("speed", static_cast<double>(state.speed_bps));
+    row.set("eta", state.eta_seconds);
+    row.set("cancellable", static_cast<bool>(state.on_cancel));
+    if (const std::optional<downloads_ui::question> question =
+            downloads_ui::get_question()) {
+      row.set("question_id", static_cast<int32_t>(question->id));
+      row.set("question_title", question->title);
+      row.set("question_message", question->message);
+    }
+    return row;
+  });
+}
+
+luaReturnCount_e canceldownload(lua_State *luaVM) {
+  return call(luaVM, [] { downloads_ui::cancel(); });
+}
+
+luaReturnCount_e answerquestion(lua_State *luaVM) {
+  return call(luaVM, [](const int32_t id, const bool yes) {
+    downloads_ui::answer(static_cast<uint32_t>(id), yes);
+  });
+}
+
 luaReturnCount_e offercustommap(lua_State *luaVM) {
   const std::string id = lua_gettop(luaVM) > 0 && lua_isstring(luaVM, 1)
                              ? lua_tostring(luaVM, 1)
@@ -471,7 +505,7 @@ luaReturnCount_e offercustommap(lua_State *luaVM) {
   const bool numeric = !id.empty() && utils::string::is_numeric(id);
   static std::string offered;
   if (numeric && std::exchange(offered, id) != id) {
-    scheduler::once([id] { workshop::check_valid_usermap_id(id, id, id, {}); },
+    scheduler::once([id] { workshop::check_valid_usermap_id(id, id, id); },
                     scheduler::pipeline::async);
   }
   lua_pushboolean(luaVM, numeric ? htrue : hfalse);
@@ -760,6 +794,9 @@ public:
                                   setworkshopcover>(),
         lua_state::luaL_LoggedReg<"game", "getworkshopdownload",
                                   getworkshopdownload>(),
+        lua_state::luaL_LoggedReg<"game", "polldownloads", polldownloads>(),
+        lua_state::luaL_LoggedReg<"game", "canceldownload", canceldownload>(),
+        lua_state::luaL_LoggedReg<"game", "answerquestion", answerquestion>(),
         lua_state::luaL_LoggedReg<"game", "offercustommap", offercustommap>(),
         lua_state::luaL_LoggedReg<"game", "queueworkshopitem",
                                   queueworkshopitem>(),
