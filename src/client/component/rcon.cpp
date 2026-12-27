@@ -64,6 +64,12 @@ get_and_validate_rcon_command(const std::string &data) {
     return std::nullopt;
   }
 
+  // Some tools wrap the whole command in quotes and escape the ones inside,
+  // like IW4MAdmin's EzzBOIII Parser. The game's parser has already undone that
+  if (params.size() == 2) {
+    return params[1];
+  }
+
   return std::string(get_command_text(data));
 }
 
