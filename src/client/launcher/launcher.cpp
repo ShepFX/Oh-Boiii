@@ -645,7 +645,9 @@ bool is_safe_workshop_item_path(const std::filesystem::path &target) {
     return false;
 
   std::vector<std::filesystem::path> roots = {
-      game::get_game_path() / "mods", game::get_game_path() / "usermaps"};
+      game::get_game_path() / "mods", game::get_game_path() / "usermaps",
+      ::workshop::server_downloads_folder(game::ZoneType::MOD),
+      ::workshop::server_downloads_folder(game::ZoneType::USERMAP)};
   const std::filesystem::path &steam_workshop = get_steam_workshop_path();
   if (!steam_workshop.empty())
     roots.push_back(steam_workshop);
@@ -1034,7 +1036,7 @@ std::vector<mod_item_info> find_workshop_items() {
   std::set<std::filesystem::path> seen_paths;
 
   const auto read_item = [&](const std::filesystem::path &dir, const char *type,
-                             const bool from_steam) {
+                             const std::string_view source) {
     std::error_code ec;
     if (!seen_paths.insert(std::filesystem::absolute(dir, ec)).second) {
       return true;
@@ -1044,9 +1046,7 @@ std::vector<mod_item_info> find_workshop_items() {
     item.type = type;
     item.dir_path = dir;
     item.path = path_to_utf8(dir);
-    if (from_steam) {
-      item.source = "steam";
-    }
+    item.source = source;
     if (!try_parse_workshop_json(dir, item)) {
       if (!folder_has_zone_content(dir)) {
         return false;
@@ -1066,9 +1066,9 @@ std::vector<mod_item_info> find_workshop_items() {
 
   // One unusual folder shouldn't hide all the others
   const auto add_item = [&](const std::filesystem::path &dir, const char *type,
-                            const bool from_steam) {
+                            const std::string_view source) {
     try {
-      return read_item(dir, type, from_steam);
+      return read_item(dir, type, source);
     } catch (const std::exception &e) {
       printf("Skipping a Workshop folder: %s\n", e.what());
       return true;
@@ -1076,28 +1076,33 @@ std::vector<mod_item_info> find_workshop_items() {
   };
 
   const auto scan = [&](const std::filesystem::path &parent, const char *type,
-                        const bool from_steam) {
+                        const std::string_view source = {}) {
+    const bool from_steam = source == "steam";
     std::error_code ec;
     for (const std::filesystem::directory_entry &entry :
          std::filesystem::directory_iterator(parent, ec)) {
-      if (!entry.is_directory(ec) || add_item(entry.path(), type, from_steam) ||
+      if (!entry.is_directory(ec) || add_item(entry.path(), type, source) ||
           !from_steam) {
         continue;
       }
       for (const std::filesystem::directory_entry &child :
            std::filesystem::directory_iterator(entry.path(), ec)) {
         if (child.is_directory(ec)) {
-          add_item(child.path(), type, from_steam);
+          add_item(child.path(), type, source);
         }
       }
     }
   };
 
-  scan(base / "usermaps", "map", false);
-  scan(base / "mods", "mod", false);
+  scan(base / "usermaps", "map");
+  scan(base / "mods", "mod");
   const std::filesystem::path &steam_ws = get_steam_workshop_path();
   if (!steam_ws.empty()) {
-    scan(steam_ws, "mod", true);
+    scan(steam_ws, "mod", "steam");
+  }
+  for (const auto &[type, name] : {std::pair{game::ZoneType::USERMAP, "map"},
+                                   std::pair{game::ZoneType::MOD, "mod"}}) {
+    scan(::workshop::server_downloads_folder(type), name, "server");
   }
 
   return items;
@@ -1147,7 +1152,9 @@ std::string workshop_list_json(const std::vector<mod_item_info> &items,
       const auto mi = meta_map.find(it.id);
       if (mi != meta_map.end()) {
         const workshop::workshop_item_meta &m = mi->second;
-        if (stats.newest_write > 0 && m.time_updated > stats.newest_write) {
+        // Joining the server is what updates its copy
+        if (it.source != "server" && stats.newest_write > 0 &&
+            m.time_updated > stats.newest_write) {
           w.Key("needsUpdate");
           w.Bool(true);
         }
@@ -1255,7 +1262,9 @@ void remove_all_items() {
   set_remove_status("Preparing removal...", -1.0);
 
   std::vector<std::filesystem::path> parents = {
-      game::get_game_path() / "mods", game::get_game_path() / "usermaps"};
+      game::get_game_path() / "mods", game::get_game_path() / "usermaps",
+      ::workshop::server_downloads_folder(game::ZoneType::MOD),
+      ::workshop::server_downloads_folder(game::ZoneType::USERMAP)};
   if (!get_steam_workshop_path().empty())
     parents.push_back(get_steam_workshop_path());
 
@@ -2893,10 +2902,13 @@ bool run() {
             uint64_t bytes;
           };
           std::vector<item> items;
-          for (const char *folder : {"mods", "usermaps"}) {
+          const std::filesystem::path &base = game::get_game_path();
+          for (const std::filesystem::path &folder :
+               {base / "mods", base / "usermaps",
+                ::workshop::server_downloads_folder(game::ZoneType::MOD),
+                ::workshop::server_downloads_folder(game::ZoneType::USERMAP)}) {
             for (const std::filesystem::directory_entry &entry :
-                 std::filesystem::directory_iterator(
-                     game::get_game_path() / folder, ec)) {
+                 std::filesystem::directory_iterator(folder, ec)) {
               if (!entry.is_directory(ec))
                 continue;
               mod_item_info info{};

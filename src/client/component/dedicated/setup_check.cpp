@@ -7,6 +7,7 @@
 
 #include <game/utils.hpp>
 
+#include <utils/flags.hpp>
 #include <utils/nt.hpp>
 #include <utils/string.hpp>
 
@@ -301,6 +302,10 @@ void check_dvars() {
   if (get_string("rcon_password").empty()) {
     warn("rcon_password is empty, so rcon and admin tools like IW4MAdmin "
          "can't connect.");
+  }
+  if (utils::flags::has_flag("nologs")) {
+    warn("-nologs leaves rcon replies empty, so admin tools like IW4MAdmin "
+         "can't read them.");
   }
   if (get_string("g_log").empty()) {
     warn("g_log is empty, so no game log is written and admin tools like "

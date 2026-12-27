@@ -1,0 +1,28 @@
+name: List server
+
+on:
+  push:
+    paths: ["list-server/**", ".github/workflows/list-server.yml"]
+  pull_request:
+    paths: ["list-server/**", ".github/workflows/list-server.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: list-server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          cache: false
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: docker build .

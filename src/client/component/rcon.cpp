@@ -15,6 +15,41 @@ game::EngineDependentDvar rcon_timeout;
 
 std::unordered_map<game::net::netadr_t, int> rate_limit_map;
 
+// IW4MAdmin reads a reply into a buffer of 16384 bytes. On Windows a longer one
+// fails, and it then sends the same command again
+constexpr size_t MAX_REPLY_SIZE = 16384 - std::string_view("....print ").size();
+
+// Everything after the password, exactly as it was sent. Putting the parsed
+// arguments back together would lose the quotes around text with spaces
+std::string_view get_command_text(std::string_view data) {
+  constexpr std::string_view SPACES = " \t\r\n";
+
+  data = data.substr(0, data.find('\0'));
+  data.remove_prefix((std::min)(data.find_first_not_of(SPACES), data.size()));
+
+  if (data.starts_with('"')) {
+    data.remove_prefix(1);
+    data.remove_prefix((std::min)(data.find('"'), data.size() - 1) + 1);
+  } else {
+    data.remove_prefix((std::min)(data.find_first_of(SPACES), data.size()));
+  }
+
+  data.remove_prefix((std::min)(data.find_first_not_of(SPACES), data.size()));
+  return data;
+}
+
+void limit_reply(std::string &reply) {
+  if (reply.size() <= MAX_REPLY_SIZE) {
+    return;
+  }
+
+  reply.resize(MAX_REPLY_SIZE);
+  if (const size_t line_end = reply.rfind('\n');
+      line_end != std::string::npos) {
+    reply.resize(line_end + 1);
+  }
+}
+
 std::optional<std::string>
 get_and_validate_rcon_command(const std::string &data) {
   const command::params params{data};
@@ -23,11 +58,19 @@ get_and_validate_rcon_command(const std::string &data) {
     return std::nullopt;
   }
 
-  if (params[0] != game::get_rcon_password().value_or("")) {
+  // Without a password rcon is off. An empty one must never match
+  const std::string_view password = game::get_rcon_password().value_or("");
+  if (password.empty() || params[0] != password) {
     return std::nullopt;
   }
 
-  return params.join(1);
+  // Some tools wrap the whole command in quotes and escape the ones inside,
+  // like IW4MAdmin's EzzBOIII Parser. The game's parser has already undone that
+  if (params.size() == 2) {
+    return params[1];
+  }
+
+  return std::string(get_command_text(data));
 }
 
 void rcon_executer(const game::net::netadr_t &target, const std::string &data) {
@@ -39,12 +82,19 @@ void rcon_executer(const game::net::netadr_t &target, const std::string &data) {
 
   std::string console_buffer{};
 
-  console::scoped_interceptor _(
-      [&console_buffer](const std::string &text) { console_buffer += text; });
+  // Other threads can print while the command runs, which would mix their lines
+  // into the reply
+  const std::thread::id rcon_thread = std::this_thread::get_id();
+  console::scoped_interceptor _([&](const std::string &text) {
+    if (std::this_thread::get_id() == rcon_thread) {
+      console_buffer += text;
+    }
+  });
 
   game::cmd::Cmd_ExecuteSingleCommand(0, game::CONTROLLER_INDEX_FIRST,
                                       command->data(), true);
 
+  limit_reply(console_buffer);
   network::send(target, "print", console_buffer);
 }
 

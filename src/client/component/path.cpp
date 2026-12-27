@@ -2,6 +2,8 @@
 
 #include "path.hpp"
 
+#include "workshop/workshop.hpp"
+
 #ifndef NDEBUG
 #include <utils/string.hpp>
 #endif
@@ -112,6 +114,18 @@ bool try_replace_workshop_root(std::filesystem::path &path) {
       const std::filesystem::path rel_zone_parented =
           part_count(rel) == 1 ? std::move(rel) / "zone"
                                : part(rel, 0) / "zone" / strip_parts(rel, 1);
+      // There can be a copy from a server next to the player's own
+      const std::filesystem::path loaded =
+          workshop::find_loaded(part(rel, 0).string());
+      if (!loaded.empty()) {
+        const std::filesystem::path in_loaded =
+            loaded / strip_parts(rel_zone_parented, 1);
+        if (std::filesystem::exists(in_loaded)) {
+          path = in_loaded;
+          return true;
+        }
+      }
+
       const std::filesystem::path in_usermaps_tree =
           usermaps_directory() / rel_zone_parented;
 

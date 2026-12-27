@@ -1,8 +1,8 @@
 # Lobby protocol
 
-This document describes the packets BOIII clients, hosts, dedicated servers and
-the master server exchange to find each other, join party and game lobbies, and
-authenticate players. It describes the protocol, not a particular
+This document describes the packets Oh-Boiii clients, hosts, dedicated servers
+and the master server exchange to find each other, join party and game lobbies,
+and authenticate players. It describes the protocol, not a particular
 implementation. The code in `src/client/component` (`nat.cpp`, `friends.cpp`,
 `auth.cpp`, `profile_infos.cpp`, `getinfo.cpp`) is the reference implementation
 if you need more detail.

@@ -1,324 +1,132 @@
-# Oh-Boiii: Call of Duty® Black Ops III Client
+# Oh-Boiii
 
-A client and dedicated server for Call of Duty: Black Ops III, based on
-[boiii-free](https://github.com/Ezz-lol/boiii-free).
+A client and dedicated server for Call of Duty: Black Ops III. Join a server and
+its custom map and mod download by themselves, straight from that server.
 
----
-
-## Table of Contents
-
-- [About](#about)
-- [Client Download](#client-download)
-- [Prerequisites](#prerequisites)
-- [Install Instructions](#install-instructions)
-- [Loading Mods & Custom Maps](#loading-mods--custom-maps)
-- [Workshop Downloader](#workshop-downloader)
-- [Command Line Arguments](#command-line-arguments)
-- [Hosting a Dedicated Server](#hosting-a-dedicated-server)
-  - [Requirements](#requirements)
-  - [Server Setup](#server-setup)
-  - [Connecting](#connecting)
-  - [Port Forwarding Alternatives](#port-forwarding-alternatives)
-- [Zombies Server Setup](#zombies-server-setup)
-- [Compile from Source](#compile-from-source)
-- [GSC Scripting Additions](#gsc-scripting-additions)
-- [Credits](#credits)
-- [Disclaimer](#disclaimer)
-
----
-
-## About
-
-Oh-Boiii is a free modification for Call of Duty: Black Ops III that enhances
-the multiplayer and zombies experience.
-
-**Key Features:**
-
-- ⚡ Joining a server downloads its custom map and mod by itself, see
+- **Seamless downloads:** nothing to look up or install before you join, see
   [FastDL](docs/fastdl.md)
-- 🌐 Cross-platform server browser
-- 🎮 Full multiplayer & zombies support
-- 🗺️ Custom maps and mods support
-- 🔧 Dedicated server hosting
-- 🎨 Steam Workshop integration
+- **Server browser** with search, sorting, filters and a LAN tab
+- **Multiplayer and zombies**, with custom maps and mods
+- **Workshop downloads** from inside the client
+- **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
+  support
+- **GSC scripting** with extra functions, see
+  [GSC scripting](docs/gsc-scripting.md)
 
----
+**[Download](https://github.com/ShepFX/Oh-Boiii/releases/latest)** ·
+**[Get help or report a bug](https://github.com/ShepFX/Oh-Boiii/issues)**
 
-## Client Download
+## Contents
 
-Every push is built by GitHub Actions. Open the latest **Build** run on the
-[Actions page](https://github.com/ShepFX/Oh-Boiii/actions) and download the
-`client` artifact, which has `oh-boiii.exe` in it.
+- [Install](#install)
+- [Joining a server](#joining-a-server)
+- [Mods and custom maps](#mods-and-custom-maps)
+- [Hosting a server](#hosting-a-server)
+- [Zombies servers](#zombies-server-setup)
+- [Command line arguments](#command-line-arguments)
+- [Help](#help)
+- [Building from source](#building-from-source)
+- [Credits and license](#credits-and-license)
 
----
+## Install
 
-## Prerequisites
+You need 64-bit Windows 10 or 11 and
+[Black Ops III](https://store.steampowered.com/app/311210/Call_of_Duty_Black_Ops_III/).
 
-- **Operating System:** Windows 10/11 (64-bit)
-- **Game Files:** Call of Duty: Black Ops III installation
-- **Storage:** ~60GB free space (for full game + DLC)
-- **Required:** Steam
+1. Download `oh-boiii.exe` from the
+   [latest release](https://github.com/ShepFX/Oh-Boiii/releases/latest).
+2. Put it in your Black Ops III folder, next to `BlackOps3.exe`. With Steam,
+   that's usually
+   `C:/Program Files (x86)/Steam/steamapps/common/Call of Duty Black Ops III`.
+3. Run `oh-boiii.exe`.
 
----
+If your `BlackOps3.exe` is a version the client doesn't work with, it tells you
+when it starts.
 
-## Install Instructions
+To update, replace `oh-boiii.exe` with the one from the newest release. The
+client doesn't update itself.
 
-1. **Download** `oh-boiii.exe`, see [Client Download](#client-download)
-2. **Place** the executable in your Call of Duty: Black Ops III game directory
-3. **Run** `oh-boiii.exe`
-4. **Play!** 🎮
+## Joining a server
 
-> [!TIP]
->
-> The default Steam installation path is usually:
-> `C:/Program Files (x86)/Steam/steamapps/common/Call of Duty Black Ops III`
+Open the server browser and pick a server, or open the console with `~` and
+connect by address:
 
----
-
-## Where Can I Get the Game?
-
-### Option 1: Steam
-
-Purchase and download from
-[Steam Store](https://store.steampowered.com/app/311210/Call_of_Duty_Black_Ops_III/)
-💰
-
----
-
-## Loading Mods & Custom Maps
-
-> [!TIP]
->
-> **Default Workshop Location (Steam):**
-> `C:/Program Files (x86)/Steam/steamapps/workshop/content/311210/`
->
-> **The client comes with a built-in Workshop Downloader** - see the
-> [Workshop Downloader](#workshop-downloader) section!
-
-**Installation Steps:**
-
-1. **Download Mods/Maps**
-   - Use the built-in Workshop Downloader
-   - Or copy from your Steam workshop folder (if you own the game)
-   - Or use external workshop downloaders
-
-2. **Create Folders** (if they don't exist):
-
-   ```
-   Call of Duty Black Ops III/
-     ├─ mods/
-     └─ usermaps/
-   ```
-
-3. **Place Files:**
-   - **Mods:** Extract to `mods/` folder
-     - Example: `mods/zombie_mod_v2/zone/`
-     - The folder structure should be: `mods/[MOD_NAME]/zone/`
-   - **Custom Maps:** Extract to `usermaps/` folder
-     - Example: `usermaps/zm_castle/zone/`
-     - The folder structure should be: `usermaps/[MAP_NAME]/zone/`
-
-4. **Launch the client** and select your mod/map from the menu! 🎮
-
-> [!IMPORTANT]
->
-> **For Workshop Downloads from Steam:**
->
-> - Workshop items are in numbered folders (e.g., `311210/1234567890/`)
-> - Copy the entire numbered folder
-> - Rename it to match the mod/map name if needed
-> - Make sure the `zone/` folder is inside
-
-**Troubleshooting:**
-
-- If a mod shows "unsafe Lua" warning, launch with `-unsafe-lua` argument
-- If a map doesn't load, verify the folder structure matches
-  `[type]/[name]/zone/`
-
----
-
-## Workshop Downloader
-
-**BOIII has a built-in Steam Workshop Downloader!** 🎉
-
-You can download Steam Workshop content directly through the BOIII client
-without needing Steam ownership.
-
-**How to use:**
-
-1. Launch `boiii.exe`
-2. Navigate to the Workshop Downloader section
-3. Enter the Workshop ID or URL
-4. Download directly to your game folder
-
-**External Tool (Alternative):** If you prefer a standalone tool, check out
-[BOIIIWD by faroukbmiled](https://github.com/faroukbmiled/BOIIIWD)
-
-**Finding Workshop IDs:**
-
-- Go to any Steam Workshop item page
-- Look at the URL: `steamcommunity.com/sharedfiles/filedetails/?id=XXXXXXXXX`
-- The numbers after `id=` are the Workshop ID
-
----
-
-## Command Line Arguments
-
-Launch BOIII with these arguments for extra features:
-
-| Argument              | Description                                                                                                                                                                                                                                  |
-| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-unsafe-lua`         | Allow mods to use unsafe Lua functions (required for some mods like All-Around Enhancement).                                                                                                                                                 |
-| `-dedicated`          | Launch as a dedicated server.                                                                                                                                                                                                                |
-| `-nosteam`            | Bypass Steam entirely.                                                                                                                                                                                                                       |
-| `-nointro`            | Skip intro videos.                                                                                                                                                                                                                           |
-| `-windowed`           | Launch in windowed mode.                                                                                                                                                                                                                     |
-| `-borderless`         | Launch in borderless fullscreen mode.                                                                                                                                                                                                        |
-| `-noflipmodel`        | Keep the game's original presentation in windowed and borderless mode.                                                                                                                                                                       |
-| `-safe`               | Launch in safe mode (disable mods).                                                                                                                                                                                                          |
-| `-console`            | Enable developer console.                                                                                                                                                                                                                    |
-| `-nologs`             | Disable all patches to developer console.                                                                                                                                                                                                    |
-| `-fulllogs`           | Disable console buffer size limit.                                                                                                                                                                                                           |
-| `-port XXXX`          | Set server port (default: 27017).                                                                                                                                                                                                            |
-| `-launch`             | Start the game immediately, skipping some launcher UI and pre-checks.                                                                                                                                                                        |
-| `-noupdate`           | Does nothing, as there is no updater. Accepted so that existing server scripts keep working.                                                                                                                                                 |
-| `-no-mod-update`      | Dedicated server: don't update the `fs_game` Workshop mod on startup.                                                                                                                                                                        |
-| `-headless`           | Run in headless mode (no GUI).                                                                                                                                                                                                               |
-| `-noplugins`          | Disable plugin load.                                                                                                                                                                                                                         |
-| `-nouiscripts`        | Disable the client's own UI scripts, so the game uses its own menus (or a mod's).                                                                                                                                                            |
-| `-plugins`            | Load additional plugins from the `plugins/` directory.                                                                                                                                                                                       |
-| `-trimlogs`           | Trim or rotate old log files on startup.                                                                                                                                                                                                     |
-| `-keep-launcher`      | Keep the launcher process running after starting the game.                                                                                                                                                                                   |
-| `-ultrawide`          | Enable ultrawide UI scaling. Note: this is unstable and commonly breaks UI alignment where implemented assuming <= 1920x1080 aspect ratio.                                                                                                   |
-| `-cheats`             | Enable cheat dvar modification and cheat command execution. Note: usage when hosting a private match in client or when running dedicated server allows non-host players to execute cheat commands (e.g. `god`, `noclip`) - use with caution. |
-| `-noconsole`          | Hide the external console window without disabling logs.                                                                                                                                                                                     |
-| `-nobranding`         | Disable the watermark and console prefix.                                                                                                                                                                                                    |
-| `-nocinematics`       | Disable playing all cinematics.                                                                                                                                                                                                              |
-| `-log-script-errors`  | Log all script errors, regardless of severity or `developer` dvar value.                                                                                                                                                                     |
-| `-noratelimit`        | Disable rate limiting in dedicated server.                                                                                                                                                                                                   |
-| `-quiet-crash`        | On crash, disable message box and minidump directory popups.                                                                                                                                                                                 |
-| `-mitigatepacketspam` | In dedicated server, attempt to reduce unnecessary reliable command packets sent by some custom maps' scripts. Fixes Kowloon and Daybreak client load-in failures.                                                                           |
-| `-nosnd`              | Disable attempt to load and use sound assets in dedicated server.                                                                                                                                                                            |
-| `-dump`               | Dump game or server executable to file in containing directory after Arxan unpack.                                                                                                                                                           |
-| `-disable-loadlib`    | Disable loading DLLs via `package.loadlib` in Lua. Can fix compatibility with mods that load DLLs that apply conflicting engine modifications.                                                                                               |
-
-**Example:**
-
-```bash
-oh-boiii.exe -nointro -console -unsafe-lua
+```
+connect 203.0.113.10:27017
 ```
 
-> [!WARNING]
->
-> The `-unsafe-lua` argument is **required** for certain mods that need to
-> modify the UI, menus, or game scripts (like All-Around Enhancement Mod). Only
-> use this with trusted mods!
->
-> The `-headless` option may not behave correctly on non-server systems.
+If the server uses a map or mod you don't have, it downloads and you join when
+it's done. This needs a server that runs Oh-Boiii. On other servers, you're
+asked whether to get it from the Steam Workshop. [FastDL](docs/fastdl.md) says
+where the files go and how to turn this off.
 
----
+## Mods and custom maps
 
-## Hosting a Dedicated Server
+The launcher's **Workshop** tab finds and downloads Steam Workshop items. You
+can also paste a Workshop link or ID there.
 
-### Requirements
+To install one by hand, put it in the game's folder like this, and pick it from
+the game's menu:
 
-- ✅
-  [Visual C++ 2015-2022 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe)
-- ✅ Text editor ([VS Code](https://code.visualstudio.com/),
-  [Notepad++](https://notepad-plus-plus.org/), or
-  [Sublime Text](https://www.sublimetext.com/))
-- ✅ Computer or VPS with 24/7 uptime
-- ✅ Decent internet connection (10+ Mbps upload recommended)
-- ✅ Basic technical knowledge
-- ⚠️ Port forwarding access (or see
-  [alternatives](#port-forwarding-alternatives))
+```
+Call of Duty Black Ops III/
+  ├─ mods/<mod name>/zone/
+  └─ usermaps/<map name>/zone/
+```
 
-### Initial Configuration
+Items that Steam downloaded are in
+`Steam/steamapps/workshop/content/311210/<number>/`. Copy that folder and give
+it the name of the mod or map.
 
-#### Plutainer
+If a mod shows an "unsafe Lua" warning, it needs the `-unsafe-lua` argument.
+Only use that with mods you trust.
 
-[Plutainer](https://github.com/Ayymoss/Plutainer) provides a Docker image
-containing the base dedicated server installation and configuration. If you are
-setting up a server for the first time, usage of Plutainer should be the fastest
-and overall preferred approach.
+## Hosting a server
 
-#### Manual
-
-**For detailed server setup instructions, check out:** 🔗
-[BO3 Server Installer by framilano](https://github.com/framilano/BlackOps3ServerInstaller)
-
-**Quick Steps:**
-
-1. **Download** BO3 Unranked Dedicated Server from Steam (Tools section)
-
-2. **Add `oh-boiii.exe`** to your server directory
-
-3. **Configure server settings:**
-   - Edit `zone/dedicated.cfg`
-   - Set server name, map rotation, game mode
-   - Configure player count and rules
-
-4. **Setup firewall rules:**
-   - Allow UDP port 27017 (or your custom port)
-   - Allow TCP port 27017, so players can download your map and mod
-     ([FastDL](docs/fastdl.md))
-
-5. **Launch server:**
+1. In Steam, open your Library, show **Tools** and install the Black Ops III
+   Unranked Dedicated Server. It also needs the
+   [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+2. Put `oh-boiii.exe` in the server's folder.
+3. Set the server's name, maps and rules in `zone/dedicated.cfg`. Names can have
+   colors, for example `set live_steam_server_name "^6My ^7Server"`. `^1` is
+   red, `^2` green, `^3` yellow, `^4` blue, `^5` cyan, `^6` pink and `^7` white.
+4. Allow the server's port, 27017 unless you change it, in the firewall and
+   router. The game uses **UDP**, and downloads for players use **TCP**.
+5. Start it, and watch the console for errors:
 
    ```bash
    oh-boiii.exe -dedicated
    ```
 
-6. **Monitor** the console for any errors
+Players on your own network connect to the PC's local address, which `ipconfig`
+shows. If you can't forward a port, you and your friends can use a VPN such as
+ZeroTier or Radmin VPN and connect to the address it gives you.
 
-   When `fs_game` is set to a Workshop mod ID (for example
-   `+set fs_game 2631943123`), the server checks the Steam Workshop on startup
-   and updates the mod in `mods/` if a newer version is out. Add
-   `-no-mod-update` to turn this off.
+### Maps and mods for players
 
-### Connection
+Nothing to set up: the server sends players the custom map and mod it's running.
+To use a web server or limit the speed, see [FastDL](docs/fastdl.md).
 
-**Option 1: Server Browser**
+When `fs_game` is a Workshop ID, such as `+set fs_game 2631943123`, the server
+gets the newest version of that mod each time it starts. `-no-mod-update` turns
+that off.
 
-- Open the client
-- Navigate to "Server Browser"
-- Find your server and join!
+### Admin
 
-**Option 2: Direct Connect**
+- **IW4MAdmin** works with the BOIII Parser it comes with, see
+  [IW4MAdmin](docs/iw4madmin.md).
+- **Rcon** is off until you set an `rcon_password`.
+- **Bans:** `hwban <player number> [reason]` bans a player by their player ID
+  and a scrambled ID for their PC. Servers ask players for that ID by default,
+  so read [Bans](docs/hardware-bans.md) for what it means for you and them.
 
-- Open console (press `~`)
-- Type: `/connect IP:PORT`
+### Server lists
 
-**Examples:**
-
-- Local: `/connect 192.168.1.100:27017`
-- WAN: `/connect 45.123.67.89:27017`
-
-> [!TIP]
->
-> Find your local IP: Press `Win + R`, type `cmd`, then type `ipconfig`
->
-> Find your WAN IP: Visit [WhatIsMyIP.com](https://www.whatismyip.com/)
-
-### Port Forwarding Alternatives
-
-Don't want to mess with port forwarding? Use these VPN tools to play with
-friends! 😎
-
-**Recommended Options:**
-
-- **ZeroTier** (Best for gaming)
-- **Radmin VPN** (Easy setup)
-- **Hamachi** (Classic choice)
-
-**Setup:**
-
-1. Download and install your chosen VPN tool
-2. Create/join a network
-3. Start your server
-4. Friends connect using your VPN IP: `/connect VPN_IP:27017`
-
----
+Servers show up in the browser through public lists: Oh-Boiii's own, and the
+ones it shares with boiii-free. To use others, put one `host:port` per line in
+`boiii_players/user/master_servers.txt`, which replaces the defaults. Set
+`sv_lanOnly 1` to stay off the lists. To run a list yourself, see
+[list-server](list-server/README.md).
 
 ## Zombies Server Setup
 
@@ -370,84 +178,81 @@ zone/zm_zod_patch.ff
 - `zm_stalingrad` - Gorod Krovi
 - `zm_genesis` - Revelations
 
----
+## Command line arguments
 
-## Compile from Source
+For example `oh-boiii.exe -nointro -console`.
 
-Want to build the client yourself? Here's how! 🔨
+| Argument              | Description                                                                                                                                                                                                                                  |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-unsafe-lua`         | Allow mods to use unsafe Lua functions (required for some mods like All-Around Enhancement).                                                                                                                                                 |
+| `-dedicated`          | Launch as a dedicated server.                                                                                                                                                                                                                |
+| `-nosteam`            | Bypass Steam entirely.                                                                                                                                                                                                                       |
+| `-nointro`            | Skip intro videos.                                                                                                                                                                                                                           |
+| `-windowed`           | Launch in windowed mode.                                                                                                                                                                                                                     |
+| `-borderless`         | Launch in borderless fullscreen mode.                                                                                                                                                                                                        |
+| `-noflipmodel`        | Keep the game's original presentation in windowed and borderless mode.                                                                                                                                                                       |
+| `-safe`               | Launch in safe mode (disable mods).                                                                                                                                                                                                          |
+| `-console`            | Enable developer console.                                                                                                                                                                                                                    |
+| `-nologs`             | Disable all patches to developer console.                                                                                                                                                                                                    |
+| `-fulllogs`           | Disable console buffer size limit.                                                                                                                                                                                                           |
+| `-port XXXX`          | Set server port (default: 27017).                                                                                                                                                                                                            |
+| `-launch`             | Start the game immediately, skipping some launcher UI and pre-checks.                                                                                                                                                                        |
+| `-noupdate`           | Does nothing, as there is no updater. Accepted so that existing server scripts keep working.                                                                                                                                                 |
+| `-no-mod-update`      | Dedicated server: don't update the `fs_game` Workshop mod on startup.                                                                                                                                                                        |
+| `-headless`           | Run in headless mode (no GUI).                                                                                                                                                                                                               |
+| `-noplugins`          | Disable plugin load.                                                                                                                                                                                                                         |
+| `-nouiscripts`        | Disable the client's own UI scripts, so the game uses its own menus (or a mod's).                                                                                                                                                            |
+| `-plugins`            | Load additional plugins from the `plugins/` directory.                                                                                                                                                                                       |
+| `-trimlogs`           | Trim or rotate old log files on startup.                                                                                                                                                                                                     |
+| `-keep-launcher`      | Keep the launcher process running after starting the game.                                                                                                                                                                                   |
+| `-ultrawide`          | Enable ultrawide UI scaling. Note: this is unstable and commonly breaks UI alignment where implemented assuming <= 1920x1080 aspect ratio.                                                                                                   |
+| `-cheats`             | Enable cheat dvar modification and cheat command execution. Note: usage when hosting a private match in client or when running dedicated server allows non-host players to execute cheat commands (e.g. `god`, `noclip`) - use with caution. |
+| `-noconsole`          | Hide the external console window without disabling logs.                                                                                                                                                                                     |
+| `-nobranding`         | Disable the watermark and console prefix.                                                                                                                                                                                                    |
+| `-nocinematics`       | Disable playing all cinematics.                                                                                                                                                                                                              |
+| `-log-script-errors`  | Log all script errors, regardless of severity or `developer` dvar value.                                                                                                                                                                     |
+| `-noratelimit`        | Disable rate limiting in dedicated server.                                                                                                                                                                                                   |
+| `-quiet-crash`        | On crash, disable message box and minidump directory popups.                                                                                                                                                                                 |
+| `-mitigatepacketspam` | In dedicated server, attempt to reduce unnecessary reliable command packets sent by some custom maps' scripts. Fixes Kowloon and Daybreak client load-in failures.                                                                           |
+| `-nosnd`              | Disable attempt to load and use sound assets in dedicated server.                                                                                                                                                                            |
+| `-dump`               | Dump game or server executable to file in containing directory after Arxan unpack.                                                                                                                                                           |
+| `-disable-loadlib`    | Disable loading DLLs via `package.loadlib` in Lua. Can fix compatibility with mods that load DLLs that apply conflicting engine modifications.                                                                                               |
 
-### Prerequisites
+## Help
 
-- [Visual Studio 2022 or newer](https://visualstudio.microsoft.com/downloads/)
-  (Community Edition is free), with the **Desktop development with C++**
-  workload
-- [Ninja](https://github.com/ninja-build/ninja) for optimized and efficient
-  build execution
-- [Git](https://git-scm.com/downloads)
-- Windows 10/11 SDK
-- [clang-format](https://releases.llvm.org/) (for C/C++ formatting — install via
-  VS "C++ Clang tools" component or standalone LLVM)
-- [StyLua](https://github.com/JohnnyMorganz/StyLua/releases) (for Lua
-  formatting)
-- VS Build Tools
-  ([vs config you can import to quickly get the right ones](https://app.filen.io/#/d/52faaefc-2331-4904-897f-97bc2b36e4f1%23373366412d6a5456715853426253475063347531343161793171796d726d7445))<img width="1128" height="399" alt="image" src="https://github.com/user-attachments/assets/8f3a7a4d-b933-4d47-a193-c67260b96f16" />
+[Open an issue](https://github.com/ShepFX/Oh-Boiii/issues) and say what you did,
+what happened and what the console showed. If the game crashed, add the crash
+dump.
 
-### Build Steps
+## Building from source
 
-1. **Clone the repository:**
+You need Windows, [Git](https://git-scm.com/downloads),
+[premake 5](https://premake.github.io/download),
+[Ninja](https://github.com/ninja-build/ninja/releases),
+[LLVM](https://github.com/llvm/llvm-project/releases) in the version that
+[build.yml](.github/workflows/build.yml) names, and
+[Visual Studio](https://visualstudio.microsoft.com/downloads/) with the
+**Desktop development with C++** workload.
 
-   ```bash
-   git clone https://github.com/ShepFX/Oh-Boiii.git
-   cd Oh-Boiii
-   ```
+```bash
+git clone https://github.com/ShepFX/Oh-Boiii.git
+cd Oh-Boiii
+git submodule update --init
+build.bat
+```
 
-2. **Generate project files:**
+The result is `build/bin/x64/Release/oh-boiii.exe`. GitHub Actions also builds
+every push. Those builds are on the
+[Actions page](https://github.com/ShepFX/Oh-Boiii/actions), in the `client`
+artifact.
 
-   ```bash
-   generate.bat
-   ```
+## Credits and license
 
-   This initializes all Git submodules and downloads the pinned Premake version
-   automatically.
-
-   To generate the project and build `Release|x64` entirely from the command
-   line, run `build.bat` instead. The script pauses at the end so you can review
-   the build result.
-
-3. **Open in Visual Studio:**
-   - Open `build/oh-boiii.sln`
-   - Set configuration to `Release` and platform to `x64`
-   - Build the solution (Ctrl+Shift+B)
-
-4. **Find your build:**
-   - Output will be in `build/bin/x64/Release/`
-
----
-
-## GSC Scripting Additions
-
-This project supports loading raw GSC code with a more relaxed syntax and adds
-extra utility functions to make scripting and mod development easier.
-
-For the full guide and examples, see
-[docs/gsc-scripting.md](docs/gsc-scripting.md).
-
----
-
-## Credits
-
-This project is a fork of [boiii-free](https://github.com/Ezz-lol/boiii-free),
-and most of the code is the work of its developers and contributors. The full
-history is in this repository, and it's under the same
-[GPL-3.0 license](LICENSE).
-
-**Special Thanks:**
-
-- [Likeicareaboutit](https://github.com/Likeicareaboutit) - Steam Workshop
-  Downloader
-- [framilano](https://github.com/framilano) - BO3 Server Installer
-
----
+Oh-Boiii is a fork of [boiii-free](https://github.com/Ezz-lol/boiii-free), and
+most of the code is the work of its developers and contributors, whose commits
+are in this repository's history. The Workshop downloader is by
+[Likeicareaboutit](https://github.com/Likeicareaboutit). It's under the
+[GPL-3.0 license](LICENSE), like the original.
 
 ## Disclaimer
 

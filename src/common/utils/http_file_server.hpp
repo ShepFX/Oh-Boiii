@@ -45,6 +45,9 @@ public:
   void publish(std::string name, hosted_file file);
   // Answers "try again shortly" for this name until it's published
   void announce(const std::string &name);
+  // Takes back an announcement, so players get "not found". Does nothing and
+  // returns false if the name isn't waiting to be published.
+  bool withdraw(const std::string &name);
 
   // For all downloads together. 0 means no limit
   void set_bytes_per_second(uint64_t limit) { this->bytes_per_second_ = limit; }
@@ -83,8 +86,8 @@ private:
   void accept_connections();
   void serve(connection &client);
   bool respond(socket_t socket, const request &request);
-  bool send_file(socket_t socket, const hosted_file &file, uint64_t first,
-                 uint64_t length);
+  bool send_file(socket_t socket, std::string header, const hosted_file &file,
+                 uint64_t first, uint64_t length);
   bool send_all(socket_t socket, std::string_view data);
   void wait_for_bandwidth(size_t bytes);
 };

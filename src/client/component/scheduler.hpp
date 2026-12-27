@@ -15,7 +15,10 @@ enum class pipeline : uint8_t {
   main = 0x3,
   dvars_flags_patched = 0x4,
   dvars_loaded = 0x5,
-  count = 0x6,
+  // For work that waits on the network or on Windows, which would hold up the
+  // timers on the async pipeline
+  slow = 0x6,
+  count = 0x7,
 };
 IMPL_ENUM_OPERATORS(pipeline);
 

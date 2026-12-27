@@ -44,6 +44,7 @@ struct join_attempt {
   std::string token;
   std::string fallback;
   std::vector<game::net::netadr_t> candidates;
+  std::vector<game::net::netadr_t> rejected_by;
   std::chrono::steady_clock::time_point expires;
   std::chrono::steady_clock::time_point next_rendezvous;
 };
@@ -85,6 +86,7 @@ utils::hook::detour send_join_response_hook;
 
 struct lookup_state {
   std::unordered_set<uint64_t> pending;
+  std::unordered_map<uint64_t, std::vector<game::net::netadr_t>> offline_on;
   std::vector<friend_presence> results;
   lookup_callback done;
 };
@@ -179,7 +181,7 @@ std::string local_endpoint() {
 }
 
 void send_rendezvous(const std::string &command, const std::string &token) {
-  const std::vector<game::net::netadr_t> &masters =
+  const std::vector<game::net::netadr_t> masters =
       server_list::get_master_servers();
   if (masters.empty())
     return;
@@ -560,6 +562,7 @@ void update_punching() {
       printf("[Friends] Could not reach your friend yet, retrying\n");
       joining.retried = true;
       joining.candidates.clear();
+      joining.rejected_by.clear();
       joining.expires = now + JOIN_TIMEOUT;
       joining.next_rendezvous = now;
     } else if (now >= joining.expires) {
@@ -838,9 +841,11 @@ void receive_peer(const game::net::netadr_t &sender,
 
 void receive_rejection(const game::net::netadr_t &sender,
                        const network::data_view &, game::LocalClientNum_t) {
-  if (!is_rendezvous(sender) || !joining.active)
+  if (!is_rendezvous(sender) || !joining.active ||
+      !joining.candidates.empty() ||
+      !server_list::answered_by_every_master(joining.rejected_by, sender))
     return;
-  printf("[Friends] Your friend's party is no longer open on the master "
+  printf("[Friends] Your friend's party is no longer open on any master "
          "server\n");
   joining.expires = std::chrono::steady_clock::now();
 }
@@ -910,9 +915,12 @@ void receive_friend_status(const game::net::netadr_t &sender,
     std::scoped_lock lock(lookup_mutex);
     const lookupMap_t::iterator request = lookup_requests.find(parts[1]);
     if (request == lookup_requests.end() ||
-        !request->second.pending.erase(steam_id)) {
+        !request->second.pending.contains(steam_id) ||
+        (!online && !server_list::answered_by_every_master(
+                        request->second.offline_on[steam_id], sender))) {
       return;
     }
+    request->second.pending.erase(steam_id);
     if (online)
       request->second.results.push_back({steam_id, {}, {}});
     complete = request->second.pending.empty();
@@ -1078,7 +1086,7 @@ std::vector<game::net::netadr_t> get_lobby_peers() {
 }
 
 bool is_rendezvous(const game::net::netadr_t &sender) {
-  const std::vector<game::net::netadr_t> &masters =
+  const std::vector<game::net::netadr_t> masters =
       server_list::get_master_servers();
   return std::ranges::any_of(
       masters, [&sender](const game::net::netadr_t &master) {
@@ -1128,6 +1136,7 @@ void refresh_friends(const std::vector<game::XUID> &steam_ids,
       request = new_token();
     } while (lookup_requests.contains(request));
     lookup_requests.emplace(request, lookup_state{.pending = pending,
+                                                  .offline_on = {},
                                                   .results = {},
                                                   .done = std::move(callback)});
   }

@@ -283,6 +283,11 @@
     };
   }
 
+  function sourceLabel(source) {
+    if (source === "steam") return " (Steam)";
+    return source === "server" ? " (from a server)" : "";
+  }
+
   function escapeHtml(str) {
     if (!str) return "";
     return String(str)
@@ -1610,9 +1615,7 @@
       '<div class="workshop-modal-info-item">' +
       '<div class="workshop-modal-info-label">Type</div>' +
       '<div class="workshop-modal-info-value">' +
-      escapeHtml(
-        (item.type || "mod") + (item.source === "steam" ? " (Steam)" : "")
-      ) +
+      escapeHtml((item.type || "mod") + sourceLabel(item.source)) +
       "</div></div>";
 
     libraryModalInfo.innerHTML =
@@ -2436,8 +2439,7 @@
 
       var typeDiv = document.createElement("div");
       typeDiv.className = "mod-card-type";
-      var typeText =
-        (item.type || "mod") + (item.source === "steam" ? " (Steam)" : "");
+      var typeText = (item.type || "mod") + sourceLabel(item.source);
       if (item.needsUpdate) {
         typeDiv.innerHTML =
           typeText +

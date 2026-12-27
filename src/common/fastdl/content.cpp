@@ -2,16 +2,16 @@
 
 #include <utils/cryptography.hpp>
 #include <utils/io.hpp>
+#include <utils/json.hpp>
 #include <utils/string.hpp>
-
-#include <rapidjson/document.h>
-#include <rapidjson/stringbuffer.h>
-#include <rapidjson/writer.h>
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <fstream>
+#include <random>
 #include <unordered_set>
+#include <utility>
 
 namespace fastdl {
 namespace {
@@ -199,20 +199,27 @@ std::filesystem::path find_file(const std::filesystem::path &root,
 
 hash_cache::hash_cache(std::filesystem::path storage)
     : storage_(std::move(storage)) {
+  this->entries_ = this->read_storage();
+}
+
+std::unordered_map<std::string, hash_cache::entry>
+hash_cache::read_storage() const {
+  std::unordered_map<std::string, entry> entries;
   std::string json;
   rapidjson::Document doc;
   if (!utils::io::read_file(this->storage_, &json) ||
       doc.Parse(json.data(), json.size()).HasParseError() || !doc.IsObject()) {
-    return;
+    return entries;
   }
   for (const auto &member : doc.GetObject()) {
     const rapidjson::Value &value = member.value;
     if (value.IsArray() && value.Size() == 3 && value[0].IsUint64() &&
         value[1].IsInt64() && value[2].IsString()) {
-      this->entries_[member.name.GetString()] = {
+      entries[member.name.GetString()] = {
           value[0].GetUint64(), value[1].GetInt64(), value[2].GetString()};
     }
   }
+  return entries;
 }
 
 std::string hash_cache::get(const std::filesystem::path &file,
@@ -284,6 +291,10 @@ void hash_cache::save() {
     return;
   }
 
+  // Several servers can share a game folder, and with it this file. Adds what
+  // the others have hashed in the meantime.
+  this->entries_.merge(this->read_storage());
+
   std::erase_if(this->entries_, [](const auto &item) {
     std::error_code ec;
     return !std::filesystem::exists(
@@ -303,7 +314,15 @@ void hash_cache::save() {
     writer.EndArray();
   }
   writer.EndObject();
-  utils::io::write_file(this->storage_,
-                        std::string(buffer.GetString(), buffer.GetSize()));
+
+  // Moved into place in one go, so nobody can read half a file
+  std::filesystem::path unfinished = this->storage_;
+  unfinished += std::format(".{:08x}.tmp", std::random_device{}());
+  std::error_code ec;
+  if (utils::io::write_file(
+          unfinished, std::string(buffer.GetString(), buffer.GetSize()))) {
+    std::filesystem::rename(unfinished, this->storage_, ec);
+  }
+  std::filesystem::remove(unfinished, ec);
 }
 } // namespace fastdl

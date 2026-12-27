@@ -107,6 +107,8 @@ inline void UGC_LoadPool_Patches(ExtendedUGCPool *pool, ZoneType zoneType) {
     }
   }
 
+  // Needs the IDs read above
+  workshop::supplement_ugc_from_servers(zoneType);
   workshop::apply_preferred_folders(*pool);
 }
 
@@ -162,7 +164,7 @@ void UGC_LoadPool_Impl(ExtendedUGCPool *pool, ZoneType zoneType) {
   fs::FS_FreeFileList(fileList);
   if (game::is_client()) {
     for (ControllerIndex_t controllerIndex = game::CONTROLLER_INDEX_0;
-         controllerIndex <= game::CONTROLLER_INDEX_COUNT; ++controllerIndex) {
+         controllerIndex < game::CONTROLLER_INDEX_COUNT; ++controllerIndex) {
 
       ui::UI_Model_ForceNotify(pool->listModels[controllerIndex]);
     }

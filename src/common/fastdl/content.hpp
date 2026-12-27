@@ -64,6 +64,8 @@ private:
   std::filesystem::path storage_;
   std::mutex mutex_;
   std::unordered_map<std::string, entry> entries_;
+
+  std::unordered_map<std::string, entry> read_storage() const;
   bool changed_{};
 };
 } // namespace fastdl

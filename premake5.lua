@@ -210,6 +210,13 @@ local function addexternalincludedirs(dirs)
   filter({})
 end
 
+-- The client is built for size. Comes after those flags, so it wins.
+local function optimize_for_speed()
+  filter({ "configurations:Release", "toolset:not msc*" })
+  buildoptions({ "-O2" })
+  filter({})
+end
+
 dependencies = {
   basePath = "./deps",
 }
@@ -235,7 +242,13 @@ end
 function dependencies.projects()
   for i, proj in pairs(dependencies) do
     if type(i) == "number" then
+      local previous = project()
       proj.project()
+      -- These do the heavy lifting: hashing, encryption, compression, voice.
+      -- The ones with only headers don't start a project.
+      if project() ~= previous then
+        optimize_for_speed()
+      end
     end
   end
 end
@@ -638,8 +651,9 @@ local optimizationFlags = {
   -- General IR optimization
   "-flifetime-dse",
   "-fclangir",
-  "-fstrict-aliasing",
-  "-fpointer-tbaa",
+  -- The game's memory is read through types that only we use, which the
+  -- compiler may otherwise assume never happens
+  "-fno-strict-aliasing",
 
   -- Function inlining optimization
   "-finline-functions",
@@ -749,6 +763,7 @@ includedirs({
   "%{prj.location}/src",
 })
 resincludedirs({ path.join(common_proj.location, "src") })
+optimize_for_speed()
 
 dependencies.imports()
 

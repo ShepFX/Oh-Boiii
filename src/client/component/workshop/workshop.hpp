@@ -30,6 +30,10 @@ bool check_valid_mod_id(const std::string_view &pub_id,
 bool is_stock_map(const std::string_view &mapname);
 // Makes the game use this copy of a map or mod if there are several
 void prefer_folder(const std::filesystem::path &folder);
+// Undoes that for the folders this returns true for. The pools have to be
+// loaded again if any were dropped.
+bool drop_preferred_folders(
+    const std::function<bool(const std::filesystem::path &)> &should_drop);
 void apply_preferred_folders(game::ugc::ExtendedUGCPool &pool);
 struct content_info {
   std::string hash;
@@ -79,6 +83,7 @@ void load_workshop_data(game::ugc::UGCItem *item);
 void supplement_mods_from_disk();
 void supplement_usermaps_from_disk();
 void supplement_ugc_from_workshop(game::ZoneType zoneType);
+void supplement_ugc_from_servers(game::ZoneType zoneType);
 
 const char *va_mods_path(const char *fmt, const char *root_dir,
                          const char *mods_dir, const char *dir_name);
@@ -88,6 +93,11 @@ const char *va_user_content_path(const char *fmt, const char *root_dir,
 
 std::optional<game::ZoneType> normalize_kind(const std::string_view &kind);
 std::string clean_description(const std::string_view &text);
+
+// Content downloaded from game servers has "mods" and "usermaps" folders of its
+// own, so it never touches what the player installed
+std::filesystem::path server_downloads_root();
+std::filesystem::path server_downloads_folder(game::ZoneType type);
 
 struct installed_item {
   std::string id;
@@ -100,6 +110,8 @@ struct installed_item {
 };
 std::vector<installed_item> list_installed();
 std::filesystem::path find_installed(const std::string_view &id);
+// The folder the game loaded this mod or map from, or an empty path
+std::filesystem::path find_loaded(const std::string_view &id);
 bool delete_installed(const std::string_view &id, std::string &error);
 std::filesystem::path install_folder(const std::filesystem::path &download,
                                      const std::string_view &id,
@@ -173,6 +185,8 @@ std::vector<entry> list();
 int position(const std::string_view &id);
 std::string current_id();
 std::uint32_t generation();
+// Raises the generation, so the menu builds its list again
+void notify_changed();
 } // namespace queue
 
 struct catalog_status {

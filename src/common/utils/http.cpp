@@ -82,6 +82,8 @@ size_t write_callback_stream(void *contents, const size_t size,
     }
   } catch (...) {
     write_helper->exception = std::current_exception();
+    // Anything but the full size makes curl stop the transfer
+    return 0;
   }
 
   return total_size;

@@ -137,9 +137,10 @@ EVoiceResult user::DecompressVoice(void *pCompressed, uint32_t cbCompressed,
   }
 #endif
 
+  const uint64_t speaker = voice::GetSpeaker();
   return voice->Decompress(
       pCompressed, cbCompressed, pDestBuffer, cbDestBufferSize, nBytesWritten,
-      reinterpret_cast<uint64_t>(pCompressed),
+      speaker ? speaker : reinterpret_cast<uint64_t>(pCompressed),
       /*
          TODO: should this be `GetVoiceOptimalSampleRate()` ? 11025 is used
          inline by all Steam emulators I could find, in this variation of

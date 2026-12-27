@@ -18,17 +18,31 @@ namespace server_list {
 namespace {
 utils::hook::detour lua_server_info_to_table_hook;
 
+using clock = std::chrono::steady_clock;
+
+constexpr std::chrono::milliseconds QUERY_TIMEOUT = 2s;
+// How long a list that doesn't mark its last packet may stay quiet before it
+// counts as finished
+constexpr std::chrono::milliseconds PACKET_GAP = 250ms;
+constexpr std::chrono::minutes HOST_LOOKUP_INTERVAL = 10min;
+
 struct master_query {
   game::net::netadr_t address{};
-  bool responded{false};
-  std::unordered_set<game::net::netadr_t> results{};
+  bool complete{false};
+  std::optional<clock::time_point> last_packet{};
+};
+
+struct waiter {
+  callback done{};
+  progress_callback on_progress{};
 };
 
 struct state {
   std::vector<master_query> masters{};
+  std::vector<waiter> waiters{};
+  server_list found{};
   bool requesting{false};
-  std::chrono::high_resolution_clock::time_point query_start{};
-  callback callback{};
+  clock::time_point query_start{};
 };
 
 utils::concurrency::container<state> master_state;
@@ -37,86 +51,127 @@ utils::concurrency::container<server_list> favorite_servers{};
 utils::concurrency::container<std::vector<game::net::netadr_t>>
     recent_servers{};
 
-std::unordered_set<game::net::netadr_t>
-parse_server_list_data(const network::data_view &data) {
-  std::unordered_set<game::net::netadr_t> result{};
+struct server_list_packet {
+  std::vector<game::net::netadr_t> servers{};
+  bool last{false};
+};
 
-  std::optional<size_t> start{};
-  for (size_t i = 0; i + 6 < data.size(); ++i) {
-    if (data[i + 6] == '\\') {
-      start.emplace(i);
-      break;
-    }
+// Each server is four address bytes, two port bytes and a backslash
+constexpr size_t LIST_ENTRY_SIZE = 7;
+
+size_t count_list_entries(const network::data_view &data, const size_t start) {
+  size_t count = 0;
+  for (size_t i = start + LIST_ENTRY_SIZE - 1;
+       i < data.size() && data[i] == '\\'; i += LIST_ENTRY_SIZE) {
+    ++count;
   }
+  return count;
+}
 
-  if (start.has_value()) {
-    for (size_t i = start.value(); i + 6 < data.size(); i += 7) {
-      if (data[i + 6] != '\\') {
-        break;
-      }
+server_list_packet parse_server_list_data(const network::data_view &data) {
+  constexpr std::string_view END_OF_LIST{"EOT\0\0\0", 6};
+  const auto ends_list = [&](const size_t at) {
+    return data.size() >= at + END_OF_LIST.size() &&
+           std::memcmp(data.data() + at, END_OF_LIST.data(),
+                       END_OF_LIST.size()) == 0;
+  };
 
-      game::net::netadr_t address{};
-      address.type = game::net::netadrtype_t::RAWIP;
-      address.localNetID = game::net::netsrc_t::CLIENT1;
-      memcpy(&address.ipv4.a, data.data() + i + 0, 4);
-      memcpy(&address.port, data.data() + i + 4, 2);
-      address.port = ntohs(address.port);
+  // The list may open with a backslash. An address or port can contain that
+  // byte too, so go by which start makes the whole packet line up
+  const bool leading_separator =
+      !data.empty() && data[0] == '\\' &&
+      (ends_list(1) ||
+       count_list_entries(data, 1) >= count_list_entries(data, 0));
+  size_t at = leading_separator ? 1 : 0;
 
-      result.emplace(address);
-    }
+  server_list_packet result{};
+  const auto add_server = [&] {
+    uint32_t ip{};
+    uint16_t port{};
+    std::memcpy(&ip, data.data() + at, sizeof(ip));
+    std::memcpy(&port, data.data() + at + sizeof(ip), sizeof(port));
+
+    game::net::netadr_t address = network::address_from_ip(ip, ntohs(port));
+    address.localNetID = game::net::netsrc_t::CLIENT1;
+    result.servers.push_back(address);
+    at += LIST_ENTRY_SIZE;
+  };
+
+  for (size_t left = count_list_entries(data, at); left > 0 && !ends_list(at);
+       --left) {
+    add_server();
   }
-
+  result.last = ends_list(at);
+  // Nothing follows the last server of a packet that isn't the last
+  if (!result.last && data.size() == at + LIST_ENTRY_SIZE - 1) {
+    add_server();
+  }
   return result;
 }
 
-bool all_masters_done(const state &s) {
-  for (const master_query &m : s.masters) {
-    if (!m.responded) {
-      return false;
-    }
-  }
-  return true;
-}
-
-void finalize_master_query(state &s) {
-  s.requesting = false;
-  callback cb = std::move(s.callback);
-
-  std::unordered_set<game::net::netadr_t> merged{};
-  bool any_success = false;
-
-  for (const master_query &m : s.masters) {
-    if (!m.results.empty()) {
-      any_success = true;
-    }
-    for (const game::net::netadr_t &addr : m.results) {
-      merged.insert(addr);
-    }
-  }
-
-  s.masters.clear();
-  if (cb)
-    cb(any_success, merged);
-}
-
 void handle_server_list_response(const game::net::netadr_t &target,
-                                 const network::data_view &data, state &s) {
-  if (s.requesting) {
-    master_query *matched = nullptr;
-    for (master_query &m : s.masters) {
-      if (!m.responded && network::are_addresses_equal(m.address, target)) {
-        matched = &m;
-        break;
-      }
+                                 const network::data_view &data) {
+  server_list added{};
+  std::vector<progress_callback> listeners{};
+
+  master_state.access([&](state &s) {
+    const auto master =
+        std::ranges::find_if(s.masters, [&target](const master_query &m) {
+          return network::are_addresses_equal(m.address, target);
+        });
+    if (!s.requesting || master == s.masters.end()) {
+      return;
     }
 
-    if (matched) {
-      matched->responded = true;
-      matched->results = parse_server_list_data(data);
+    const server_list_packet packet = parse_server_list_data(data);
+    master->last_packet = clock::now();
+    master->complete = master->complete || packet.last;
 
-      if (all_masters_done(s)) {
-        finalize_master_query(s);
+    for (const game::net::netadr_t &server : packet.servers) {
+      if (s.found.insert(server).second) {
+        added.insert(server);
       }
+    }
+    if (!added.empty()) {
+      for (const waiter &w : s.waiters) {
+        if (w.on_progress) {
+          listeners.push_back(w.on_progress);
+        }
+      }
+    }
+  });
+
+  for (const progress_callback &on_progress : listeners) {
+    on_progress(added);
+  }
+}
+
+void finish_query_when_ready() {
+  server_list found{};
+  std::vector<waiter> waiters{};
+
+  master_state.access([&](state &s) {
+    if (!s.requesting) {
+      return;
+    }
+    const clock::time_point now = clock::now();
+    const bool all_answered =
+        std::ranges::all_of(s.masters, [now](const master_query &m) {
+          return m.complete ||
+                 (m.last_packet && now - *m.last_packet >= PACKET_GAP);
+        });
+    if (!all_answered && now - s.query_start < QUERY_TIMEOUT) {
+      return;
+    }
+    s.requesting = false;
+    s.masters.clear();
+    found = std::exchange(s.found, {});
+    waiters = std::exchange(s.waiters, {});
+  });
+
+  for (const waiter &w : waiters) {
+    if (w.done) {
+      w.done(!found.empty(), found);
     }
   }
 }
@@ -173,12 +228,17 @@ void read_favorite_servers() {
 
           std::string data;
           if (utils::io::read_file(FAVOURITE_SERVERS_PATH, &data)) {
-            const std::vector<std::string_view> srv =
-                utils::string::split(std::string_view(data), '\n');
-            for (const std::string_view &server_address : srv) {
-              game::net::netadr_t server =
+            const std::vector<std::string> srv =
+                utils::string::split(data, '\n');
+            for (const std::string &server_address : srv) {
+              if (server_address.empty()) {
+                continue;
+              }
+              const game::net::netadr_t server =
                   network::address_from_string(server_address);
-              servers.insert(server);
+              if (server.type != game::net::netadrtype_t::BAD) {
+                servers.insert(server);
+              }
             }
           }
         });
@@ -281,94 +341,152 @@ void add_lan_server_from_string(const std::string &in) {
 }
 } // namespace
 
-static std::vector<game::net::netadr_t> master_server_hosts{};
-constexpr std::string_view DEFAULT_HOSTS[] = {"master.ezz.lol:20810",
-                                              "m.ezz.lol:20810"};
-inline void parse_master_server_hosts() {
+namespace {
+// Oh-Boiii's own list comes first, then the ones shared with boiii-free
+constexpr std::string_view DEFAULT_HOSTS[] = {
+    "boiii.shep.rip:20810", "master.ezz.lol:20810", "m.ezz.lol:20810"};
 
-  std::string data;
+// boiii-free and older builds saved their defaults to the file, where they
+// would hide any change to ours
+constexpr std::string_view LEGACY_DEFAULT_HOSTS[] = {"master.ezz.lol:20810",
+                                                     "m.ezz.lol:20810"};
 
-  const std::optional<std::string> master_server_list_flag =
-      utils::flags::get<std::string>("master-servers");
-  if (master_server_list_flag.has_value()) {
-    const std::vector<std::string> master_servers =
-        utils::string::split(master_server_list_flag.value(), ',');
-    std::string write;
-    for (const std::string &host : master_servers) {
-      const game::net::netadr_t addr = network::address_from_string(host);
-      if (addr.type != game::net::netadrtype_t::BAD) {
-        master_server_hosts.emplace_back(addr);
-      }
-      write.append(host);
-      write.push_back('\n');
+struct master_host {
+  std::string name{};
+  game::net::netadr_t address{};
+};
+
+utils::concurrency::container<std::vector<master_host>> master_hosts{};
+std::once_flag load_master_hosts_once{};
+
+std::vector<std::string> read_master_host_names() {
+  if (const std::optional<std::string> flag =
+          utils::flags::get<std::string>("master-servers")) {
+    std::vector<std::string> names = utils::string::split(*flag, ',');
+    std::erase(names, "");
+    std::string lines{};
+    for (const std::string &name : names) {
+      lines.append(name).push_back('\n');
     }
-    utils::io::write_file(MASTER_SERVER_PATH, write);
-  } else if (utils::io::file_exists(MASTER_SERVER_PATH) &&
-             utils::io::read_file(MASTER_SERVER_PATH, &data)) {
-    const std::vector<std::string> lines = utils::string::split(data, '\n');
-    bool read_first = false;
-    for (const std::string &line : lines) {
-      const std::string l = normalize_lan_input(line);
-      if (!l.empty()) {
-        if (!read_first) {
-          master_server_hosts.clear();
-          read_first = true;
+    utils::io::write_file(MASTER_SERVER_PATH, lines);
+    return names;
+  }
+
+  std::vector<std::string> names{};
+  std::string data{};
+  if (utils::io::read_file(MASTER_SERVER_PATH, &data)) {
+    for (const std::string &line : utils::string::split(data, '\n')) {
+      if (std::string name = normalize_lan_input(line); !name.empty()) {
+        names.push_back(std::move(name));
+      }
+    }
+  }
+  if (names.empty() || std::ranges::equal(names, LEGACY_DEFAULT_HOSTS)) {
+    names.assign(std::begin(DEFAULT_HOSTS), std::end(DEFAULT_HOSTS));
+  }
+  return names;
+}
+
+// Looked up again now and then, so a list can move to another machine without
+// every running server having to restart. A failed lookup keeps the last
+// address that worked
+void look_up_master_hosts() {
+  for (const master_host &host : master_hosts.copy()) {
+    const game::net::netadr_t address = network::address_from_string(host.name);
+    if (address.type == game::net::netadrtype_t::BAD) {
+      continue;
+    }
+    master_hosts.access([&](std::vector<master_host> &hosts) {
+      for (master_host &h : hosts) {
+        if (h.name == host.name) {
+          h.address = address;
         }
-        const game::net::netadr_t addr = network::address_from_string(l);
-        if (addr.type != game::net::netadrtype_t::BAD) {
-          master_server_hosts.emplace_back(addr);
-        }
       }
-    }
-  } else {
-    // Write defaults
-    std::string write;
-    for (const std::string_view &host : DEFAULT_HOSTS) {
-      const game::net::netadr_t addr = network::address_from_string(host);
-      if (addr.type != game::net::netadrtype_t::BAD) {
-        master_server_hosts.emplace_back(addr);
-      }
-      write.append(host);
-      write.push_back('\n');
-    }
-    utils::io::write_file(MASTER_SERVER_PATH, write);
+    });
   }
 }
 
-static std::once_flag parse_master_servers_once;
-std::vector<game::net::netadr_t> &get_master_servers() {
-  std::call_once(parse_master_servers_once, parse_master_server_hosts);
-  return master_server_hosts;
+void load_master_hosts() {
+  std::vector<master_host> hosts{};
+  for (std::string &name : read_master_host_names()) {
+    master_host host{std::move(name)};
+    host.address.type = game::net::netadrtype_t::BAD;
+    hosts.push_back(std::move(host));
+  }
+  master_hosts.access(
+      [&](std::vector<master_host> &h) { h = std::move(hosts); });
+  look_up_master_hosts();
 }
+} // namespace
 
-void request_servers(callback callback) {
-  bool unavailable = false;
-  master_state.access([&](state &s) {
-    std::vector<game::net::netadr_t> masters = get_master_servers();
-    if (masters.empty()) {
-      unavailable = true;
-    } else {
-      if (s.requesting) {
-        s.callback = std::move(callback);
-      } else {
-        s.requesting = true;
-        s.masters.clear();
-        s.callback = std::move(callback);
-        s.query_start = std::chrono::high_resolution_clock::now();
-
-        for (const game::net::netadr_t &addr : masters) {
-          master_query mq{};
-          mq.address = addr;
-          s.masters.push_back(mq);
-          network::send(addr, "getservers",
-                        utils::string::va("T7 %i full empty", PROTOCOL));
-        }
+std::vector<game::net::netadr_t> get_master_servers() {
+  std::call_once(load_master_hosts_once, load_master_hosts);
+  std::vector<game::net::netadr_t> addresses{};
+  master_hosts.access([&](const std::vector<master_host> &hosts) {
+    for (const master_host &host : hosts) {
+      // Two names can lead to the same list
+      if (host.address.type != game::net::netadrtype_t::BAD &&
+          std::ranges::none_of(
+              addresses, [&host](const game::net::netadr_t &known) {
+                return network::are_addresses_equal(known, host.address);
+              })) {
+        addresses.push_back(host.address);
       }
     }
   });
+  return addresses;
+}
 
-  if (unavailable)
+bool answered_by_every_master(std::vector<game::net::netadr_t> &answered,
+                              const game::net::netadr_t &master) {
+  const auto same_as = [](const game::net::netadr_t &a) {
+    return [&a](const game::net::netadr_t &b) {
+      return a.addr == b.addr && a.port == b.port;
+    };
+  };
+  if (std::ranges::none_of(answered, same_as(master))) {
+    answered.push_back(master);
+  }
+  return std::ranges::all_of(get_master_servers(),
+                             [&](const game::net::netadr_t &m) {
+                               return std::ranges::any_of(answered, same_as(m));
+                             });
+}
+
+void request_servers(callback callback, progress_callback on_progress) {
+  const std::vector<game::net::netadr_t> masters = get_master_servers();
+  if (masters.empty()) {
     callback(false, {});
+    return;
+  }
+
+  bool start = false;
+  server_list found_so_far{};
+  master_state.access([&](state &s) {
+    s.waiters.push_back({std::move(callback), on_progress});
+    if (s.requesting) {
+      found_so_far = s.found;
+      return;
+    }
+
+    start = true;
+    s.requesting = true;
+    s.query_start = clock::now();
+    s.found.clear();
+    s.masters.clear();
+    for (const game::net::netadr_t &address : masters) {
+      s.masters.push_back({address});
+    }
+  });
+
+  if (start) {
+    for (const game::net::netadr_t &address : masters) {
+      network::send(address, "getservers",
+                    utils::string::va("T7 %i full empty", PROTOCOL));
+    }
+  } else if (on_progress && !found_so_far.empty()) {
+    on_progress(found_so_far);
+  }
 }
 
 void add_favorite_server(game::net::netadr_t addr) {
@@ -394,6 +512,23 @@ void remove_favorite_server(game::net::netadr_t addr) {
 
 utils::concurrency::container<server_list> &get_favorite_servers() {
   return favorite_servers;
+}
+
+std::vector<game::net::netadr_t> get_lan_servers() {
+  std::string data;
+  utils::io::read_file(LAN_SERVER_PATH, &data);
+  std::vector<game::net::netadr_t> servers;
+  for (const std::string &line : utils::string::split(data, '\n')) {
+    const std::string host = normalize_lan_input(line);
+    if (host.empty()) {
+      continue;
+    }
+    const game::net::netadr_t addr = network::address_from_string(host);
+    if (addr.type != game::net::netadrtype_t::BAD) {
+      servers.push_back(addr);
+    }
+  }
+  return servers;
 }
 
 void add_recent_server(game::net::netadr_t addr) {
@@ -433,38 +568,31 @@ utils::concurrency::container<recent_list> &get_recent_servers() {
   return recent_servers;
 }
 
-struct component final : client_component {
+struct component final : generic_component {
   DEFINE_COMPONENT_NAME("server_list");
 
   void post_unpack() override {
+    scheduler::loop(
+        [] {
+          std::call_once(load_master_hosts_once, load_master_hosts);
+          look_up_master_hosts();
+        },
+        scheduler::pipeline::slow, HOST_LOOKUP_INTERVAL);
+
+    if (game::is_server()) {
+      return;
+    }
 
     network::on("getServersResponse",
                 [](const game::net::netadr_t &target,
                    const network::data_view &data,
                    [[maybe_unused]] game::LocalClientNum_t clientNum) {
-                  master_state.access([&](state &s) {
-                    handle_server_list_response(target, data, s);
-                  });
+                  handle_server_list_response(target, data);
                 });
 
-    scheduler::loop(
-        [] {
-          master_state.access([](state &s) {
-            if (s.requesting) {
-              const std::chrono::time_point<std::chrono::high_resolution_clock>
-                  now = std::chrono::high_resolution_clock::now();
-              if ((now - s.query_start) >= 2s) {
-                // Timeout: mark all non-responded masters as done
-                for (master_query &m : s.masters) {
-                  m.responded = true;
-                }
-
-                finalize_master_query(s);
-              }
-            }
-          });
-        },
-        scheduler::pipeline::async, 200ms);
+    // On the main thread like the replies, so callers get their servers in
+    // order
+    scheduler::loop(finish_query_when_ready, scheduler::pipeline::main, 50ms);
 
     lua_server_info_to_table_hook.create(game::select(0x141F13590, 0x0),
                                          lua_server_info_to_table_stub);
@@ -490,7 +618,8 @@ struct component final : client_component {
     master_state.access([](state &s) {
       s.requesting = false;
       s.masters.clear();
-      s.callback = {};
+      s.waiters.clear();
+      s.found.clear();
     });
   }
 };

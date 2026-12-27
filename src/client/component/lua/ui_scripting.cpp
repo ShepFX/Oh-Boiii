@@ -1027,7 +1027,7 @@ luaReturnCount_e open_url_stub(lua_State *luaVM) {
               ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr,
                             SW_SHOWNORMAL);
             },
-            scheduler::pipeline::async);
+            scheduler::pipeline::slow);
       },
       [url] {
         pending = false;
@@ -1564,17 +1564,6 @@ void lua_cod_luastatemanager_error_stub(const char *error, lua_State *luaVM) {
 
     const char *resolved_stack = error_stack;
 
-    // Suppress known benign nil errors from server_browser scripts
-    if (stack_str.find("Attempt to call a nil value") != std::string::npos &&
-        stack_str.find("server_browser/") != std::string::npos) {
-      const std::string colored =
-          colorize_lua_error("LUI script (suppressed)", error_stack);
-      game::com::Com_Printf(game::consoleChannel_e::CHANNEL_DONT_FILTER,
-                            game::consoleLabel_e::DEFAULT, "%s",
-                            colored.c_str());
-      return;
-    }
-
     const bool is_ui = (*primary_luaVM == luaVM);
     const char *error_loc =
         is_ui ? "LUI script execution error" : "LobbyVM script execution error";
@@ -1639,7 +1628,7 @@ utils::hook::detour load_dll_hook;
 
 // Mods built for Steam load their DLLs from
 // workshop/content/311210/<id>/..., but our Workshop items are installed in
-// mods/ or usermaps/. Finds the same file in the installed copy.
+// mods/ or usermaps/. Finds the same file in the loaded or installed copy.
 std::optional<std::filesystem::path>
 find_installed_workshop_file(const std::filesystem::path &path) {
   const std::string generic = utils::string::to_lower(path.generic_string());
@@ -1665,13 +1654,17 @@ find_installed_workshop_file(const std::filesystem::path &path) {
     return std::nullopt;
   }
 
-  const std::filesystem::path installed = workshop::find_installed(id);
-  if (installed.empty()) {
+  // There can be a copy from a server next to the player's own
+  std::filesystem::path folder = workshop::find_loaded(id);
+  if (folder.empty()) {
+    folder = workshop::find_installed(id);
+  }
+  if (folder.empty()) {
     return std::nullopt;
   }
   std::error_code ec;
   for (const std::filesystem::path &candidate :
-       {installed / relative, installed / "zone" / relative}) {
+       {folder / relative, folder / "zone" / relative}) {
     if (std::filesystem::is_regular_file(candidate, ec)) {
       return candidate;
     }

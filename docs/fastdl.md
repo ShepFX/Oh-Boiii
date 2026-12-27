@@ -14,6 +14,9 @@ from its `mods` and `usermaps` folders or from the Steam Workshop. The first
 time, it needs a moment to go through the files. Players who join during that
 time wait for it.
 
+If a file can't be read, the console says which one. After three tries players
+no longer wait, and are offered the Steam Workshop instead.
+
 | Setting          | Default | What it does                                                          |
 | ---------------- | ------- | --------------------------------------------------------------------- |
 | `sv_wwwDownload` | `1`     | Turns downloads on or off.                                            |
@@ -56,8 +59,12 @@ Players get the files from the game server if the web server doesn't have them.
 ## Players
 
 - Only files that are missing or different are downloaded. A Workshop
-  subscription that matches the server's version is used as it is, and Steam's
-  files are never changed.
+  subscription, or a mod or map in your `mods` and `usermaps` folders, that
+  matches the server's version is used as it is.
+- What you installed yourself is never changed. Downloads go into `fastdl/mods`
+  and `fastdl/usermaps` in the game's folder. If you have another version of the
+  same mod or map, the server's is only used for that server. A mod that's still
+  loaded after you leave stays the server's version until you unload it.
 - A download that stops, for whatever reason, continues where it was the next
   time you join.
 - If a mod has DLLs, you're asked first, as those can do anything on your PC.

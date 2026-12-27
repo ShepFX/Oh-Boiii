@@ -1,0 +1,20 @@
+services:
+  list-server:
+    build: .
+    image: oh-boiii-list-server
+    container_name: oh-boiii-list-server
+    restart: unless-stopped
+    # Players and game servers are told apart by address and port, and get
+    # packets they did not just ask for, so the server uses the machine's own
+    # network instead of Docker's translated one.
+    network_mode: host
+    environment:
+      LISTEN: ${LISTEN:-0.0.0.0:20810}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"

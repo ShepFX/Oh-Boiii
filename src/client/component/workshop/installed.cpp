@@ -6,19 +6,35 @@
 #include <component/scheduler.hpp>
 #include <component/toast.hpp>
 
+#include <fastdl/content.hpp>
 #include <utils/io.hpp>
 #include <utils/string.hpp>
 
 #include <rapidjson/document.h>
 
+#include <condition_variable>
+#include <set>
+
 namespace workshop {
 namespace {
 constexpr std::chrono::seconds CACHE_TTL = 3s;
+constexpr std::chrono::seconds SIZE_TTL = 60s;
 
 std::mutex cache_mutex;
 std::vector<installed_item> cache;
 std::chrono::steady_clock::time_point cache_time{};
 bool cache_valid = false;
+
+// Measuring a folder means going through all its files, so it's done on a
+// thread of its own. A size is 0 until it's known.
+std::mutex sizes_mutex;
+std::condition_variable size_wanted;
+std::set<std::filesystem::path> unmeasured;
+struct measured_size {
+  uint64_t size{};
+  std::chrono::steady_clock::time_point time;
+};
+std::map<std::filesystem::path, measured_size> sizes;
 
 std::mutex reload_mutex;
 std::vector<std::string> finished_in_match;
@@ -83,6 +99,49 @@ std::optional<game::ZoneType> detect_kind(const std::filesystem::path &dir) {
   return has_map_zone ? std::optional(game::ZoneType::USERMAP) : std::nullopt;
 }
 
+void measure_folders() {
+  bool changed = false;
+  while (true) {
+    std::filesystem::path folder;
+    {
+      std::unique_lock lock(sizes_mutex);
+      if (unmeasured.empty() && std::exchange(changed, false)) {
+        lock.unlock();
+        // Has the menu show the new sizes
+        queue::notify_changed();
+        lock.lock();
+      }
+      size_wanted.wait(lock, [] { return !unmeasured.empty(); });
+      folder = std::move(unmeasured.extract(unmeasured.begin()).value());
+    }
+
+    uint64_t size = 0;
+    try {
+      size = compute_folder_size_bytes(folder);
+    } catch (const std::exception &) {
+      // Most likely just deleted
+    }
+    const std::lock_guard lock(sizes_mutex);
+    measured_size &entry = sizes[folder];
+    changed |= entry.size != size;
+    entry = {size, std::chrono::steady_clock::now()};
+  }
+}
+
+uint64_t known_size(const std::filesystem::path &folder) {
+  static std::once_flag started;
+  std::call_once(started, [] { std::thread(measure_folders).detach(); });
+
+  const std::lock_guard lock(sizes_mutex);
+  const auto known = sizes.find(folder);
+  if (known == sizes.end() ||
+      std::chrono::steady_clock::now() - known->second.time > SIZE_TTL) {
+    unmeasured.insert(folder);
+    size_wanted.notify_one();
+  }
+  return known == sizes.end() ? 0 : known->second.size;
+}
+
 void scan_root(const std::filesystem::path &root,
                const std::optional<game::ZoneType> type,
                std::vector<installed_item> &items) {
@@ -117,7 +176,6 @@ void scan_root(const std::filesystem::path &root,
           if (item.title.empty()) {
             item.title = item.folder;
           }
-          item.file_size = compute_folder_size_bytes(entry.path());
           items.push_back(std::move(item));
         }
       }
@@ -148,8 +206,33 @@ void recover_misplaced() {
 }
 
 void invalidate_cache() {
+  {
+    std::lock_guard lock(cache_mutex);
+    cache_valid = false;
+  }
+  const std::lock_guard lock(sizes_mutex);
+  sizes.clear();
+}
+
+std::vector<installed_item> find_items() {
   std::lock_guard lock(cache_mutex);
-  cache_valid = false;
+  if (!cache_valid ||
+      std::chrono::steady_clock::now() - cache_time > CACHE_TTL) {
+    cache.clear();
+    recover_misplaced();
+    scan_root(root_for(game::ZoneType::MOD), game::ZoneType::MOD, cache);
+    scan_root(root_for(game::ZoneType::USERMAP), game::ZoneType::USERMAP,
+              cache);
+    scan_root(steam_root(), std::nullopt, cache);
+    // Last, so the player's own copy is the one that's listed
+    for (const game::ZoneType type :
+         {game::ZoneType::MOD, game::ZoneType::USERMAP}) {
+      scan_root(server_downloads_folder(type), type, cache);
+    }
+    cache_time = std::chrono::steady_clock::now();
+    cache_valid = true;
+  }
+  return cache;
 }
 
 bool is_loaded_by_game(const installed_item &item) {
@@ -184,25 +267,17 @@ std::optional<game::ZoneType> normalize_kind(const std::string_view &kind) {
 }
 
 std::vector<installed_item> list_installed() {
-  std::lock_guard lock(cache_mutex);
-  if (!cache_valid ||
-      std::chrono::steady_clock::now() - cache_time > CACHE_TTL) {
-    cache.clear();
-    recover_misplaced();
-    scan_root(root_for(game::ZoneType::MOD), game::ZoneType::MOD, cache);
-    scan_root(root_for(game::ZoneType::USERMAP), game::ZoneType::USERMAP,
-              cache);
-    scan_root(steam_root(), std::nullopt, cache);
-    cache_time = std::chrono::steady_clock::now();
-    cache_valid = true;
+  std::vector<installed_item> items = find_items();
+  for (installed_item &item : items) {
+    item.file_size = known_size(item.path);
   }
-  return cache;
+  return items;
 }
 
 std::filesystem::path find_installed(const std::string_view &id) {
   if (id.empty())
     return {};
-  for (const installed_item &item : list_installed()) {
+  for (const installed_item &item : find_items()) {
     if (item.id == id || item.folder == id)
       return item.path;
   }
@@ -225,9 +300,25 @@ std::filesystem::path find_installed(const std::string_view &id) {
   };
   for (const std::filesystem::path &root :
        {root_for(game::ZoneType::USERMAP), root_for(game::ZoneType::MOD),
-        steam_root()}) {
+        steam_root(), server_downloads_folder(game::ZoneType::USERMAP),
+        server_downloads_folder(game::ZoneType::MOD)}) {
     if (has_content(root / id))
       return root / id;
+  }
+  return {};
+}
+
+std::filesystem::path find_loaded(const std::string_view &id) {
+  const auto is_loaded = [&id](const game::ugc::UGCItem &item) {
+    return !id.empty() && item.absolutePathZoneFiles[0] &&
+           (id == item.publisherId || id == item.internalName);
+  };
+  if (is_loaded(*game::ugc::active_mod)) {
+    return fastdl::content_root(game::ugc::active_mod->absolutePathZoneFiles);
+  }
+  if (is_loaded(*game::ugc::active_usermap)) {
+    return fastdl::content_root(
+        game::ugc::active_usermap->absolutePathZoneFiles);
   }
   return {};
 }
@@ -308,7 +399,7 @@ bool delete_installed(const std::string_view &id, std::string &error) {
 
   invalidate_cache();
   bool found = false;
-  for (const installed_item &item : list_installed()) {
+  for (const installed_item &item : find_items()) {
     if (item.id != id && item.folder != id)
       continue;
     found = true;

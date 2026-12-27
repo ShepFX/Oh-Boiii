@@ -5,6 +5,7 @@
 #include "command.hpp"
 #include "downloads_ui.hpp"
 #include "fastdl.hpp"
+#include "party.hpp"
 #include "path.hpp"
 #include "scheduler.hpp"
 #include "toast.hpp"
@@ -28,6 +29,8 @@ constexpr std::chrono::milliseconds UI_INTERVAL{100};
 // the progress panel. Downloading always is.
 constexpr std::chrono::milliseconds UI_DELAY{700};
 constexpr std::chrono::seconds UNLOAD_TIMEOUT{60};
+// Loading screens can pass through the menus
+constexpr std::chrono::seconds LEFT_SERVER_DELAY{5};
 
 game::EngineDependentDvarMut cl_wwwDownload;
 
@@ -98,20 +101,20 @@ public:
     }
     if (new_phase) {
       this->phase_ = progress.phase;
-      this->last_bytes_ = progress.bytes_done;
+      this->last_bytes_ = progress.bytes_received;
       this->speed_ = 0.0;
     } else {
       const double seconds =
           std::chrono::duration<double>(now - this->last_update_).count();
       const double current =
-          static_cast<double>(progress.bytes_done - this->last_bytes_) /
+          static_cast<double>(progress.bytes_received - this->last_bytes_) /
           seconds;
       // Settles in about two seconds however often this is called
       const double weight = 1.0 - std::exp(-seconds / 2.0);
       this->speed_ = this->speed_ == 0.0
                          ? current
                          : this->speed_ + weight * (current - this->speed_);
-      this->last_bytes_ = progress.bytes_done;
+      this->last_bytes_ = progress.bytes_received;
     }
     this->last_update_ = now;
 
@@ -186,21 +189,24 @@ bool ask_about_libraries(const std::vector<std::string> &libraries,
   return wait_for(future, stop).value_or(false);
 }
 
+bool is_from_folder(const game::ugc::UGCItem &item,
+                    const std::filesystem::path &folder) {
+  return item.publisherId[0] && item.absolutePathZoneFiles[0] &&
+         same_folder(content_root(item.absolutePathZoneFiles), folder);
+}
+
 // The loaded mod keeps its files open. It's loaded again when connecting.
-bool unload_content(const std::filesystem::path &folder,
-                    const std::stop_token &stop) {
+bool unload_content(
+    const std::function<bool(const game::ugc::UGCItem &)> &should_unload,
+    const std::stop_token &stop) {
   const auto unloaded = std::make_shared<std::promise<bool>>();
   std::future<bool> future = unloaded->get_future();
   scheduler::once(
-      [unloaded, folder] {
-        const auto is_from_folder = [&folder](const game::ugc::UGCItem &item) {
-          return item.publisherId[0] && item.absolutePathZoneFiles[0] &&
-                 same_folder(content_root(item.absolutePathZoneFiles), folder);
-        };
-        const bool is_mod = is_from_folder(*game::ugc::active_mod);
+      [unloaded, should_unload] {
+        const bool is_mod = should_unload(*game::ugc::active_mod);
         if (is_in_match()) {
           unloaded->set_value(!is_mod &&
-                              !is_from_folder(*game::ugc::active_usermap));
+                              !should_unload(*game::ugc::active_usermap));
           return;
         }
         if (!is_mod) {
@@ -246,12 +252,12 @@ std::filesystem::path active_folder(const server_item &item) {
 content_item make_item(const server_item &item) {
   const std::string kind =
       item.type == game::ZoneType::MOD ? "mods" : "usermaps";
-  const std::filesystem::path own_root = game::get_game_path() / kind;
-  const std::filesystem::path own_folder =
-      own_root / std::u8string(item.name.begin(), item.name.end());
+  const std::u8string folder_name(item.name.begin(), item.name.end());
 
+  // What the player installed is used if it matches, but never changed
   content_item result{.remote_path = kind + "/" + item.name,
-                      .target = own_folder,
+                      .target = workshop::server_downloads_folder(item.type) /
+                                folder_name,
                       .existing = {}};
   const auto add = [&result](const std::filesystem::path &folder) {
     std::error_code ec;
@@ -269,21 +275,76 @@ content_item make_item(const server_item &item) {
       add(content_root(pool.data[i].absolutePathZoneFiles));
     }
   }
-  add(own_folder);
+  add(game::get_game_path() / kind / folder_name);
   for (const std::string &id : {item.name, item.workshop_id}) {
     if (!id.empty() && utils::string::is_numeric(id)) {
       add(path::steam_workshop_content_directory() / id);
     }
   }
+  add(result.target);
+  return result;
+}
 
-  // Update what's in the game folder in place. Steam looks after its own.
-  for (const std::filesystem::path &folder : result.existing) {
-    if (same_folder(folder.parent_path(), own_root)) {
-      result.target = folder;
-      break;
+// The mod can be loaded already, but from another copy than the server's
+bool unload_other_copies(const server_content &content,
+                         const download_result &result,
+                         const std::stop_token &stop) {
+  for (size_t i = 0; i < result.items.size(); ++i) {
+    const server_item &item = content.items[i];
+    if (!result.items[i].available || item.type != game::ZoneType::MOD) {
+      continue;
+    }
+    const auto is_other_copy = [item, folder = result.items[i].folder](
+                                   const game::ugc::UGCItem &loaded) {
+      return &loaded == game::ugc::active_mod.get() && is_item(loaded, item) &&
+             loaded.absolutePathZoneFiles[0] && !is_from_folder(loaded, folder);
+    };
+    if (!unload_content(is_other_copy, stop)) {
+      return false;
     }
   }
-  return result;
+  return true;
+}
+
+// The copies the last server needed go in front of the player's own. That ends
+// once they've left it.
+enum class visit { joining_from_match, joining, playing };
+visit current_visit = visit::joining;
+std::optional<std::chrono::steady_clock::time_point> in_menus_since;
+
+void restore_own_copies() {
+  if (is_in_match()) {
+    if (current_visit == visit::joining) {
+      current_visit = visit::playing;
+    }
+    in_menus_since.reset();
+    return;
+  }
+  if (current_visit == visit::joining_from_match) {
+    current_visit = visit::joining;
+  }
+  // A server that changes maps keeps its players connected
+  if (current_visit != visit::playing || is_syncing() ||
+      !game::com::Com_IsRunningUILevel() ||
+      party::is_dedi_server(party::get_connected_server()) ||
+      workshop::are_xzones_loading()) {
+    in_menus_since.reset();
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (!in_menus_since) {
+    in_menus_since = now;
+  }
+  if (now - *in_menus_since < LEFT_SERVER_DELAY) {
+    return;
+  }
+  // The game keeps reading from the loaded mod's folder, so that one stays
+  // until it's unloaded
+  if (workshop::drop_preferred_folders([](const auto &folder) {
+        return !is_from_folder(*game::ugc::active_mod, folder);
+      })) {
+    game::ugc::UGC_LoadPools_Impl();
+  }
 }
 
 void finish(const job_ptr &job, const download_result &result) {
@@ -312,6 +373,7 @@ void finish(const job_ptr &job, const download_result &result) {
       continue;
     }
     changed |= item.changed;
+    current_visit = is_in_match() ? visit::joining_from_match : visit::joining;
     if (item.changed ||
         !same_folder(active_folder(job->content.items[i]), item.folder)) {
       workshop::prefer_folder(item.folder);
@@ -344,9 +406,20 @@ void run(const job_ptr &job) {
       return ask_about_libraries(libraries, job->content.server_name, stop);
     };
     request.release_folder = [&](const std::filesystem::path &folder) {
-      return unload_content(folder, stop);
+      return unload_content(
+          [folder](const game::ugc::UGCItem &loaded) {
+            return is_from_folder(loaded, folder);
+          },
+          stop);
     };
     result = download_content(request, stop);
+    if (result.outcome == download_outcome::ready &&
+        !unload_other_copies(job->content, result, stop)) {
+      result.outcome = stop.stop_requested() ? download_outcome::cancelled
+                                             : download_outcome::failed;
+      result.error = "The server uses another version of the loaded mod. Leave "
+                     "the match, then join again.";
+    }
     request.report = {};
   }
   scheduler::once([job, result] { finish(job, result); },
@@ -435,6 +508,7 @@ public:
         "cl_wwwDownload", true, game::dvarFlags_e::ARCHIVE,
         "Download missing and outdated maps and mods from the server");
     command::add("fastdl_cancel", [] { downloads_ui::cancel(); });
+    scheduler::loop(restore_own_copies, scheduler::pipeline::main, 1s);
   }
 
   void pre_destroy() override {

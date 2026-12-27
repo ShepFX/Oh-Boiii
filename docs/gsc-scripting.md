@@ -21,7 +21,7 @@ can mix styles when it helps.
 The loader checks a few places, depending on what kind of script you are adding.
 
 ```text
-%LOCALAPPDATA%/boiii/data/
+%LOCALAPPDATA%/oh-boiii/data/
 ├── scripts/
 │   ├── shared/
 │   ├── core/
@@ -73,15 +73,15 @@ Small notes:
   with publisher ID `2631943123`, its replacement script must be stored in
   `scripts/2631943123/zm/bo3_mc_playerweapontrade.gsc`.
 
-- `custom_scripts/` is for your own extra scripts that BOIII compiles and loads
-  for you.
+- `custom_scripts/` is for your own extra scripts that Oh-Boiii compiles and
+  loads for you.
 - `custom_scripts/shared`, `custom_scripts/core`, `custom_scripts/codescripts`,
   the active mode folder, and the active map folder are scanned recursively.
 - The top level `custom_scripts/` folder is also loaded, but only at that folder
   level.
 - For imports and inserted files, the compiler first checks paths near the
-  current source file, then `%LOCALAPPDATA%/boiii/data`,
-  `%LOCALAPPDATA%/boiii/data/scripts`, `<game folder>/boiii`, and
+  current source file, then `%LOCALAPPDATA%/oh-boiii/data`,
+  `%LOCALAPPDATA%/oh-boiii/data/scripts`, `<game folder>/boiii`, and
   `<game folder>/boiii/scripts`.
 
 ## Compiler and loader notes
@@ -458,7 +458,7 @@ player setclientdvar("cg_fov 120");
 Notes:
 
 - This is client-side. It does not change the server's own dvar value.
-- Sent dvars are tracked, and BOIII resets them when the script system shuts
+- Sent dvars are tracked, and Oh-Boiii resets them when the script system shuts
   down so the client is not left with stale overrides from an old match.
 
 ## noclip

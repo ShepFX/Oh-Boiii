@@ -594,6 +594,21 @@ std::string sha256::compute(const uint8_t *data, const size_t length,
   return string::dump_hex(hash, "");
 }
 
+std::string pbkdf2_sha256::compute(const std::string &password,
+                                   const std::string &salt, const int rounds,
+                                   const size_t length) {
+  std::string result(length, '\0');
+  unsigned long result_length = ul(result.size());
+  if (pkcs_5_alg2(cs(password.data()), ul(password.size()), cs(salt.data()),
+                  ul(salt.size()), rounds, find_hash("sha256"),
+                  cs(result.data()), &result_length) != CRYPT_OK) {
+    return {};
+  }
+
+  result.resize(result_length);
+  return result;
+}
+
 std::string sha512::compute(const std::string &data, const bool hex) {
   return compute(cs(data.data()), data.size(), hex);
 }
