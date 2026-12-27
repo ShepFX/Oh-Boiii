@@ -1976,7 +1976,7 @@ bool run() {
                         rapidjson::Value(friend_code_string.c_str(), allocator),
                         allocator);
           doc.AddMember("name",
-                        rapidjson::Value("Your BOIII identity", allocator),
+                        rapidjson::Value("Your Oh-Boiii identity", allocator),
                         allocator);
 
           rapidjson::StringBuffer buffer;

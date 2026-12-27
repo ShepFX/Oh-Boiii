@@ -261,8 +261,8 @@ void close_running_client_binary_processes() {
 constexpr const char MANUAL_CLIENT_PATCH_MESSAGE[] =
     "Incompatible game version detected:\n"
     "The installed BlackOps3.exe version is not compatible with this "
-    "BOIII build.\n"
-    "This usually happens because Black Ops 3 was updated and BOIII "
+    "Oh-Boiii build.\n"
+    "This usually happens because Black Ops 3 was updated and Oh-Boiii "
     "needs the older compatible BlackOps3.exe version.\n"
     "To fix this, download the compatible BlackOps3.exe and replace the "
     "one in your game directory.\n"
@@ -272,16 +272,16 @@ std::string get_client_patch_prompt_message(const client_binary_state /*state*/,
                                             const bool close_running_game) {
   const char *close_message =
       close_running_game
-          ? "\n\nBlack Ops 3 is already running. BOIII will close it when "
+          ? "\n\nBlack Ops 3 is already running. Oh-Boiii will close it when "
             "the patch is ready, then continue launch."
           : "";
 
   return std::string(
              "The installed BlackOps3.exe version is not compatible with "
-             "this BOIII build.\n\n"
-             "This usually means Black Ops 3 was updated and BOIII needs "
+             "this Oh-Boiii build.\n\n"
+             "This usually means Black Ops 3 was updated and Oh-Boiii needs "
              "the older compatible BlackOps3.exe version.\n\n"
-             "BOIII can download and install the compatible BlackOps3.exe "
+             "Oh-Boiii can download and install the compatible BlackOps3.exe "
              "automatically before launch.") +
          close_message +
          "\n\nPress OK to download or cancel to attempt to proceed with "
@@ -294,7 +294,7 @@ bool prompt_to_install_client_patch(const client_binary_state state,
          MessageBoxA(
              nullptr,
              get_client_patch_prompt_message(state, close_running_game).c_str(),
-             "BOIII Patch Installer",
+             "Oh-Boiii Patch Installer",
              MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) ==
              IDOK;
 }
@@ -320,7 +320,7 @@ void install_supported_client_binary(
     const std::string_view &url, const std::filesystem::path &client_binary,
     const bool allow_close_running_client_binary) {
   utils::progress_ui progress(false);
-  progress.set_title("BOIII Patch Installer");
+  progress.set_title("Oh-Boiii Patch Installer");
   progress.set_line(1, "Downloading compatible BlackOps3.exe...");
   progress.set_line(2, "Preparing download...");
   progress.show(true);
@@ -405,14 +405,14 @@ void install_supported_client_binary(
   if (!has_expected_client_patch_hash(temp_binary) || !downloaded_checksum ||
       *downloaded_checksum != SUPPORTED_CLIENT_CHECKSUM) {
     throw std::runtime_error(
-        "The downloaded BlackOps3.exe patch did not match the BOIII-"
+        "The downloaded BlackOps3.exe patch did not match the Oh-Boiii-"
         "compatible version that this build expects.");
   }
 
   if (is_client_binary_process_running()) {
     if (!allow_close_running_client_binary) {
       throw std::runtime_error(
-          "Black Ops 3 is still running, so BOIII cannot replace "
+          "Black Ops 3 is still running, so Oh-Boiii cannot replace "
           "BlackOps3.exe.");
     }
 
@@ -453,7 +453,7 @@ void install_supported_client_binary(
       classify_client_binary(client_binary);
   if (installed_state != client_binary_state::supported) {
     throw std::runtime_error("BlackOps3.exe was replaced, but the new file is "
-                             "still not compatible with this BOIII build.");
+                             "still not compatible with this Oh-Boiii build.");
   }
 
   installed = true;
@@ -718,7 +718,7 @@ bool resolve_game_path() {
 
   bool path_set = false;
 
-  html_window setup_window("BOIII - Game Setup", 480, 300,
+  html_window setup_window("Oh-Boiii - Game Setup", 480, 300,
                            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU);
 
   std::mutex setup_folder_mutex;

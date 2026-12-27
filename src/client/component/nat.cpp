@@ -197,7 +197,7 @@ void send_friend_publish() {
     if (!identity_warning_shown) {
       identity_warning_shown = true;
       toast::error("Friends unavailable",
-                   "BOIII Friend Code could not be generated.");
+                   "Oh-Boiii Friend Code could not be generated.");
     }
     return;
   }
@@ -382,7 +382,7 @@ void show_join_failure(const uint16_t port) {
       "Could not reach your friend.\n\nAsk your friend to restart their game, "
       "then try again. If it keeps failing, the host can enable UPnP on their "
       "router or forward UDP port {} to their PC, and both of you should allow "
-      "BOIII through Windows Firewall. Swapping who hosts also works.",
+      "Oh-Boiii through Windows Firewall. Swapping who hosts also works.",
       port ? port : local_port()));
 }
 
@@ -425,7 +425,7 @@ void lobby_join_complete(int32_t, const game::lobby::join::JoinResult result) {
   case JoinResult::MISMATCH_PLAYLIST_VERSION_TO_NEW:
   case JoinResult::MISMATCH_PLAYLIST_VERSION_TO_OLD:
     message = "Your game doesn't match your friend's. Both of you should "
-              "update BOIII to the same version.";
+              "update Oh-Boiii to the same version.";
     break;
   case JoinResult::JOIN_ALREADY_IN_PROGRESS:
     message = "Already joining a lobby. Please wait.";
@@ -438,7 +438,7 @@ void lobby_join_complete(int32_t, const game::lobby::join::JoinResult result) {
     message = std::format(
         "Your friend's lobby stopped responding while joining (code {}). Try "
         "again. If it keeps failing, a firewall is blocking UDP traffic: "
-        "allow BOIII through Windows Firewall on both PCs.",
+        "allow Oh-Boiii through Windows Firewall on both PCs.",
         static_cast<uint32_t>(result));
     break;
   }

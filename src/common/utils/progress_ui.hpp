@@ -33,7 +33,7 @@ public:
 
 private:
   struct shared_state {
-    std::string title = "BOIII Updater";
+    std::string title = "Oh-Boiii Updater";
     std::string line1;
     std::string line2;
     std::string btn_text = "Cancel";

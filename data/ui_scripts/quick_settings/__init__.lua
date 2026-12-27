@@ -512,9 +512,9 @@ LUI.createMenu.BoiiiQuickSettingsMenu = function(controller)
   GameSettingsBackground:setTopBottom(true, true, 0, 0)
   local menuTitle =
     GameSettingsBackground.MenuFrame.cac3dTitleIntermediary0.FE3dTitleContainer0.MenuTitle.TextBox1.Label0
-  GameSettingsBackground.MenuFrame.titleLabel:setText(Engine.Localize("BOIII SETTINGS"))
+  GameSettingsBackground.MenuFrame.titleLabel:setText(Engine.Localize("OH-BOIII SETTINGS"))
   GameSettingsBackground.MenuFrame.titleLabel:setRGB(1, 0.55, 0.1)
-  menuTitle:setText(Engine.Localize("BOIII SETTINGS"))
+  menuTitle:setText(Engine.Localize("OH-BOIII SETTINGS"))
   menuTitle:setRGB(1, 0.55, 0.1)
   GameSettingsBackground.GameSettingsSelectedItemInfo.GameModeInfo:setAlpha(0)
   GameSettingsBackground.GameSettingsSelectedItemInfo.GameModeName:setAlpha(0)
