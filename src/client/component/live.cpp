@@ -87,8 +87,11 @@ Live_IsMinimalDemonwareFetchingDone(ControllerIndex_t controllerIndex) {
       (*live_insyncddlsrequired && !live_insyncddlsrequired->get_bool()) ||
       storage::LiveStorage_AreDDLsInSync();
 
+  // LiveStorage_ValidateFFOTD is left out on purpose. We patch out the
+  // signature check behind it (see demonware.cpp), and the patch returns rdx,
+  // which holds a leftover address when we call it. If that address ended in a
+  // zero byte, the file counted as invalid and the main menu never opened.
   return storage::LiveStorage_DoWeHaveFFOTD() &&
-         storage::LiveStorage_ValidateFFOTD() &&
          stats::LiveStats_Core_Ready(controllerIndex, eNetworkModes::ONLINE) &&
          stats::LiveStats_Loadouts_Ready(controllerIndex,
                                          eNetworkModes::ONLINE) &&
