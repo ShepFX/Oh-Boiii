@@ -11,6 +11,8 @@ namespace downloads_ui {
 struct download_state {
   bool active{false};
   bool hidden{false};
+  // The player is waiting for it to get into a server
+  bool joining{false};
   std::string item_name;
   std::uint64_t downloaded_bytes{0};
   std::uint64_t total_bytes{0}; // 0 = unknown
