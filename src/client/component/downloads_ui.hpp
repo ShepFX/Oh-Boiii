@@ -34,9 +34,11 @@ struct question {
 };
 
 // A new question replaces the current one, which counts as a "no"
-void show_confirmation(const std::string &title, const std::string &message,
-                       std::function<void()> on_yes,
-                       std::function<void()> on_no = {});
+// It returns the question's ID.
+std::uint32_t show_confirmation(const std::string &title,
+                                const std::string &message,
+                                std::function<void()> on_yes,
+                                std::function<void()> on_no = {});
 std::optional<question> get_question();
 void answer(std::uint32_t id, bool yes);
 

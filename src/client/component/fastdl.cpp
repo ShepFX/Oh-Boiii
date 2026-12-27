@@ -162,31 +162,6 @@ private:
   }
 };
 
-bool ask_about_libraries(const std::vector<std::string> &libraries,
-                         const std::string &server,
-                         const std::stop_token &stop) {
-  std::string names;
-  for (size_t i = 0; i < std::min<size_t>(libraries.size(), 4); ++i) {
-    names += (i ? ", " : "") +
-             libraries[i].substr(libraries[i].find_last_of('/') + 1);
-  }
-  if (libraries.size() > 4) {
-    names += std::format(" and {} more", libraries.size() - 4);
-  }
-
-  const auto answer = std::make_shared<std::promise<bool>>();
-  std::future<bool> future = answer->get_future();
-  downloads_ui::show_confirmation(
-      "Download program files?",
-      std::format("{} uses a mod with program files: {}\n\nThese can do "
-                  "anything on your PC, so only continue if you trust this "
-                  "server.",
-                  server, names),
-      [answer] { answer->set_value(true); },
-      [answer] { answer->set_value(false); });
-  return wait_for(future, stop).value_or(false);
-}
-
 bool is_from_folder(const game::ugc::UGCItem &item,
                     const std::filesystem::path &folder) {
   return item.publisherId[0] && item.absolutePathZoneFiles[0] &&
@@ -349,17 +324,19 @@ void finish(const job_ptr &job, const download_result &result) {
   if (job->replaced) {
     return;
   }
-  const auto fail = [&job](const std::string &title, const std::string &text) {
-    printf("[ FastDL ] %s: %s\n", title.c_str(), text.c_str());
-    toast::error(title, text);
-    job->done(sync_result::stopped);
-  };
   if (result.outcome == download_outcome::cancelled) {
-    fail("Download stopped", "Join again to continue where it stopped.");
+    printf("[ FastDL ] Download stopped. Join again to continue where it "
+           "stopped.\n");
+    job->done(sync_result::stopped);
     return;
   }
   if (result.outcome == download_outcome::failed) {
-    fail("Download failed", result.error);
+    printf("[ FastDL ] Download failed: %s\n", result.error.c_str());
+    const std::string message =
+        "The download from the server failed.\n\n" + result.error;
+    game::ui::UI_OpenErrorPopupWithMessage(
+        game::LOCAL_CLIENT_0, game::errorCode::UI, message.c_str());
+    job->done(sync_result::stopped);
     return;
   }
 
@@ -449,6 +426,36 @@ void replace(const job_ptr &job) {
 }
 } // namespace
 
+bool ask_about_libraries(const std::vector<std::string> &libraries,
+                         const std::string &server,
+                         const std::stop_token &stop) {
+  std::string names;
+  for (size_t i = 0; i < std::min<size_t>(libraries.size(), 4); ++i) {
+    names += (i ? ", " : "") +
+             libraries[i].substr(libraries[i].find_last_of('/') + 1);
+  }
+  if (libraries.size() > 4) {
+    names += std::format(" and {} more", libraries.size() - 4);
+  }
+
+  const auto answer = std::make_shared<std::promise<bool>>();
+  std::future<bool> future = answer->get_future();
+  const std::uint32_t question = downloads_ui::show_confirmation(
+      "Download program files?",
+      std::format("{} uses a mod with program files: {}\n\nThese can do "
+                  "anything on your PC, so only continue if you trust this "
+                  "server.",
+                  server, names),
+      [answer] { answer->set_value(true); },
+      [answer] { answer->set_value(false); });
+  const std::optional<bool> allowed = wait_for(future, stop);
+  if (!allowed) {
+    // Don't leave it on the screen after a cancel
+    downloads_ui::answer(question, false);
+  }
+  return allowed.value_or(false);
+}
+
 void sync(server_content content, std::function<void(sync_result)> done) {
   std::erase_if(content.items, [](const server_item &item) {
     return !is_safe_name(item.name) || item.name.contains('/');
@@ -464,7 +471,7 @@ void sync(server_content content, std::function<void(sync_result)> done) {
 
   job_ptr job;
   if (!content.items.empty() && !content.base_urls.empty() &&
-      cl_wwwDownload.get_bool()) {
+      downloads_enabled()) {
     job = std::make_shared<sync_job>();
     job->request.base_urls = content.base_urls;
     job->request.staging = game::get_game_path() / "fastdl_downloads";
@@ -491,6 +498,8 @@ void sync(server_content content, std::function<void(sync_result)> done) {
     done(sync_result::unchanged);
   }
 }
+
+bool downloads_enabled() { return cl_wwwDownload.get_bool(); }
 
 bool is_syncing() {
   const std::lock_guard lock(jobs_mutex);

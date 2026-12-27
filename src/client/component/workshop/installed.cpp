@@ -325,8 +325,10 @@ std::filesystem::path find_loaded(const std::string_view &id) {
 
 std::filesystem::path install_folder(const std::filesystem::path &download,
                                      const std::string_view &id,
-                                     game::ZoneType type) {
-  const std::filesystem::path existing = find_installed(id);
+                                     game::ZoneType type,
+                                     const std::filesystem::path &own_root) {
+  const std::filesystem::path existing =
+      own_root.empty() ? find_installed(id) : std::filesystem::path{};
   const bool replaces_map =
       existing.parent_path() == root_for(game::ZoneType::USERMAP);
   const bool replaces =
@@ -345,7 +347,8 @@ std::filesystem::path install_folder(const std::filesystem::path &download,
     return {};
   }
 
-  const std::filesystem::path root = root_for(*kind);
+  const std::filesystem::path root =
+      own_root.empty() ? root_for(*kind) : own_root;
   const std::filesystem::path target =
       root / (replaces ? existing.filename() : std::filesystem::path(id));
   const std::filesystem::path previous = replaces ? existing : target;

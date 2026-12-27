@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -25,7 +26,7 @@ enum class sync_result {
   // Nothing had to be downloaded, or the server doesn't offer downloads
   unchanged,
   updated,
-  // Cancelled, failed or no longer wanted. The player was told why.
+  // Cancelled, failed or no longer wanted. The player was told why it failed.
   stopped,
 };
 
@@ -33,6 +34,13 @@ enum class sync_result {
 // calls back on the main thread. A new call replaces the one before it.
 void sync(server_content content, std::function<void(sync_result)> done);
 bool is_syncing();
+// The player can turn downloads off with cl_wwwDownload
+bool downloads_enabled();
+// Libraries can do anything on the player's PC, so they decide. Blocks until
+// they have answered or `stop` is requested.
+bool ask_about_libraries(const std::vector<std::string> &libraries,
+                         const std::string &server,
+                         const std::stop_token &stop);
 
 // The port the dedicated server shares its files on, or 0
 uint16_t hosted_port();

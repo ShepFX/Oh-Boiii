@@ -16,6 +16,7 @@
 #include "server_list.hpp"
 #include "toast.hpp"
 #include "upnp.hpp"
+#include "workshop/join_content.hpp"
 #include "workshop/workshop.hpp"
 
 #include <friends/party_proof.hpp>
@@ -30,7 +31,6 @@ namespace {
 constexpr std::chrono::seconds REGISTER_INTERVAL = 5s;
 constexpr std::chrono::seconds JOIN_TIMEOUT = 12s;
 constexpr size_t MAX_CANDIDATES = 16;
-constexpr const char *FRIEND_REJOIN_ROUTE = "192.0.2.254:40000";
 // Marks a party that is only on the lists that keep its address private. The
 // others never see these tokens
 constexpr std::string_view PRIVATE_TOKEN_PREFIX = "ob-";
@@ -538,14 +538,34 @@ void join_lobby(const game::net::netadr_t &host,
     return;
   }
 
-  if (!workshop::check_valid_mod_id(mod, {}) ||
-      (target == game::lobby::LobbyType::GAME && !map.empty() &&
-       !workshop::check_valid_usermap_id(map, usermap, usermap))) {
-    game_join_fallback = {};
-    if (joining.friend_id) {
-      friends::remember_browser_route(joining.friend_id, FRIEND_REJOIN_ROUTE);
-      workshop::set_pending_download_reconnect(FRIEND_REJOIN_ROUTE);
+  std::vector<fastdl::server_item> needed;
+  if (!mod.empty() && mod != "usermaps") {
+    needed.push_back({game::ZoneType::MOD, mod, mod});
+  }
+  if (target == game::lobby::LobbyType::GAME && !map.empty()) {
+    if (!workshop::check_stock_map(map)) {
+      game_join_fallback = {};
+      return;
     }
+    if (!workshop::is_stock_map(map)) {
+      needed.push_back({game::ZoneType::USERMAP, map, usermap});
+    }
+  }
+  if (!std::ranges::all_of(needed, workshop::is_installed)) {
+    const std::function<void()> connect = std::exchange(game_join_fallback, {});
+    workshop::get_missing_content(
+        info.name, std::move(needed),
+        [connect,
+         friend_id = joining.friend_id](const workshop::join_content result) {
+          if (result == workshop::join_content::stopped) {
+            return;
+          }
+          if (friend_id) {
+            friends::connect_to_friend(friend_id);
+          } else if (connect) {
+            connect();
+          }
+        });
     return;
   }
 
@@ -1192,6 +1212,20 @@ bool in_game_lobby_of(const game::net::netadr_t &host) {
          game_lobby_host &&
          network::are_addresses_equal(game_lobby_host->first, host) &&
          session->host.info.xuid == game_lobby_host->second;
+}
+
+bool in_friends_lobby() {
+  using game::lobby::LobbyType;
+  const auto in_lobby = [](const LobbyType type) {
+    const game::lobby::session::LobbySession *session =
+        game::lobby::client::LobbyClient_GetSession(type);
+    return session &&
+           session->active != game::lobby::session::SessionActive::INACTIVE &&
+           !game::lobby::LobbyHost_IsHost(type);
+  };
+  return in_lobby(LobbyType::PRIVATE) ||
+         (in_lobby(LobbyType::GAME) && game_lobby_host &&
+          !party::is_dedi_server(game_lobby_host->first));
 }
 
 void join_server_lobby(const game::net::netadr_t &server) {

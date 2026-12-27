@@ -15,7 +15,7 @@ time, it needs a moment to go through the files. Players who join during that
 time wait for it.
 
 If a file can't be read, the console says which one. After three tries players
-no longer wait, and are offered the Steam Workshop instead.
+no longer wait, and get it from the Steam Workshop instead, if it's there.
 
 | Setting          | Default | What it does                                                          |
 | ---------------- | ------- | --------------------------------------------------------------------- |
@@ -70,5 +70,6 @@ Players get the files from the game server if the web server doesn't have them.
 - If a mod has DLLs, you're asked first, as those can do anything on your PC.
 - Set `cl_wwwDownload 0` to turn this off. `fastdl_cancel` in the console stops
   a download, as does the button in the panel.
-- If a server doesn't offer downloads, you're asked whether to get the content
-  from the Steam Workshop.
+- If a server can't send what you're missing, such as one that runs another
+  client, it's downloaded from the Steam Workshop. That works when the server
+  says which Workshop item it is. It goes into the same `fastdl` folder.
