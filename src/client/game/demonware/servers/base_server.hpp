@@ -6,7 +6,6 @@
 namespace demonware {
 class base_server {
 public:
-  using stream_queue = std::queue<char>;
   using data_queue = std::queue<std::string>;
 
   base_server(std::string name);
@@ -23,6 +22,10 @@ public:
   uint32_t get_address() const;
 
   virtual void frame() = 0;
+
+  // Waits until a server has something to do, or `wake` is called
+  static void wait_for_input();
+  static void wake();
 
 private:
   std::string name_;

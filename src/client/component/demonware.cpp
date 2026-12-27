@@ -81,26 +81,34 @@ void add_blocking_socket(const SOCKET socket, const bool block) {
 }
 
 void server_main() {
-  exit_server = false;
-
   while (!exit_server) {
+    base_server::wait_for_input();
     tcp_servers.frame();
     udp_servers.frame();
-    std::this_thread::sleep_for(50ms);
   }
+}
+
+// The name may be null, which stands for this computer
+base_server *find_server_by_name(const char *name) {
+  if (!name) {
+    return nullptr;
+  }
+
+  if (tcp_server *server = tcp_servers.find(name)) {
+    return server;
+  }
+  return udp_servers.find(name);
 }
 
 namespace io {
 int getaddrinfo_stub(const char *name, const char *service,
                      const addrinfo *hints, addrinfo **res) {
 #ifndef NDEBUG
-  printf("[ network ]: [getaddrinfo]: \"%s\" \"%s\"\n", name, service);
+  printf("[ network ]: [getaddrinfo]: \"%s\" \"%s\"\n", name ? name : "",
+         service ? service : "");
 #endif
 
-  base_server *server = tcp_servers.find(name);
-  if (!server) {
-    server = udp_servers.find(name);
-  }
+  base_server *server = find_server_by_name(name);
 
   if (!server) {
     return getaddrinfo(name, service, hints, res);
@@ -173,10 +181,7 @@ hostent *gethostbyname_stub(const char *name) {
   }
 #endif
 
-  base_server *server = tcp_servers.find(name);
-  if (!server) {
-    server = udp_servers.find(name);
-  }
+  base_server *server = find_server_by_name(name);
 
   if (!server) {
 #pragma warning(push)
@@ -236,8 +241,8 @@ int recv_stub(const SOCKET s, char *buf, const int len, const int flags) {
   tcp_server *server = find_server(s);
 
   if (server != nullptr) {
-    if (server->pending_data()) {
-      return static_cast<int>(server->handle_output(buf, len));
+    if (const size_t count = server->handle_output(buf, len)) {
+      return static_cast<int>(count);
     }
     WSASetLastError(WSAEWOULDBLOCK);
     return -1;
@@ -261,14 +266,14 @@ int sendto_stub(const SOCKET s, const char *buf, const int len, const int flags,
 
 int recvfrom_stub(const SOCKET s, char *buf, const int len, const int flags,
                   struct sockaddr *from, int *fromlen) {
-  // Not supported yet
-  if (is_socket_blocking(s, UDP_BLOCKING)) {
+  // Blocking sockets are not supported yet
+  if (!udp_server::any_pending_data() || is_socket_blocking(s, UDP_BLOCKING)) {
     return recvfrom(s, buf, len, flags, from, fromlen);
   }
 
   size_t result = 0;
   udp_servers.for_each([&](udp_server &server) {
-    if (server.pending_data(s)) {
+    if (result == 0 && server.pending_data(s)) {
       result =
           server.handle_output(s, buf, static_cast<size_t>(len), from, fromlen);
     }
@@ -317,10 +322,12 @@ int select_stub(const int nfds, fd_set *readfds, fd_set *writefds,
     }
   });
 
-  if ((!readfds || readfds->fd_count == 0) &&
-      (!writefds || writefds->fd_count == 0)) {
-    timeout->tv_sec = 0;
-    timeout->tv_usec = 0;
+  // Don't wait if our sockets are ready, or if there are no others to wait for
+  timeval no_wait{};
+  if (!read_sockets.empty() || !write_sockets.empty() ||
+      ((!readfds || readfds->fd_count == 0) &&
+       (!writefds || writefds->fd_count == 0))) {
+    timeout = &no_wait;
   }
 
   result = std::max(select(nfds, readfds, writefds, exceptfds, timeout), 0);
@@ -452,6 +459,7 @@ struct component final : generic_component {
 
   void pre_destroy() override {
     exit_server = true;
+    base_server::wake();
     if (server_thread.joinable()) {
       server_thread.join();
     }

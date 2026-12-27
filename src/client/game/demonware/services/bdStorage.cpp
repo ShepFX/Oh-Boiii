@@ -11,6 +11,33 @@
 #include <resource.hpp>
 
 namespace demonware {
+namespace {
+// Replaces the file as a whole, so that a crash or a full drive can't leave
+// half of a player's stats behind
+bool write_user_file(const std::filesystem::path &path,
+                     const std::string &data) {
+  std::filesystem::path new_path = path;
+  new_path += ".new";
+
+  std::error_code ec;
+  try {
+    if (utils::io::write_file(new_path, data)) {
+      std::filesystem::rename(new_path, path, ec);
+      if (!ec) {
+        return true;
+      }
+    }
+  } catch (const std::exception &) {
+  }
+
+  std::filesystem::remove(new_path, ec);
+  printf("[DW][bdStorage]: Unable to save '%s'. Is the drive full, or the "
+         "file read-only?\n",
+         path.string().data());
+  return false;
+}
+} // namespace
+
 bdStorage::bdStorage() : service(10, "bdStorage") {
   this->register_task(20, &bdStorage::list_publisher_files);
   this->register_task(21, &bdStorage::get_publisher_file);
@@ -50,6 +77,12 @@ bool bdStorage::load_publisher_resource(const std::string &name,
   for (const std::pair<std::regex, resource_variant> &resource :
        this->publisher_resources_) {
     if (std::regex_match(name, resource.first)) {
+      const auto compressed = this->compressed_resources_.find(name);
+      if (compressed != this->compressed_resources_.end()) {
+        buffer = compressed->second;
+        return true;
+      }
+
       if (std::holds_alternative<std::string>(resource.second)) {
         buffer = std::get<std::string>(resource.second);
       } else {
@@ -58,6 +91,9 @@ bool bdStorage::load_publisher_resource(const std::string &name,
 
       if (utils::string::ends_with(name, ".gz")) {
         buffer = utils::compression::zlib::compress(buffer);
+        if (std::holds_alternative<std::string>(resource.second)) {
+          this->compressed_resources_[name] = buffer;
+        }
       }
 
       return true;
@@ -73,8 +109,8 @@ bool bdStorage::load_publisher_resource(const std::string &name,
 
 void bdStorage::list_publisher_files(service_server *server,
                                      byte_buffer *buffer) {
-  uint32_t date;
-  uint16_t num_results, offset;
+  uint32_t date{};
+  uint16_t num_results{}, offset{};
   std::string unk, filename, data;
 
   buffer->read_string(&unk);
@@ -137,8 +173,8 @@ void bdStorage::get_publisher_file(service_server *server,
 
 void bdStorage::set_user_file(service_server *server,
                               byte_buffer *buffer) const {
-  bool priv;
-  uint64_t owner;
+  bool priv{};
+  uint64_t owner{};
   std::string game, filename, data;
 
   buffer->read_string(&game);
@@ -147,8 +183,13 @@ void bdStorage::set_user_file(service_server *server,
   buffer->read_blob(&data);
   buffer->read_uint64(&owner);
 
-  const std::filesystem::path path = get_user_file_path(filename);
-  utils::io::write_file(path, data);
+  if (!write_user_file(get_user_file_path(filename), data)) {
+    server
+        ->create_reply(this->task_id(),
+                       game::dw::bdLobbyErrorCode::HANDLE_TASK_FAILED)
+        .send();
+    return;
+  }
 
   std::unique_ptr<bdFileInfo> info = std::make_unique<bdFileInfo>();
 
@@ -168,8 +209,8 @@ void bdStorage::set_user_file(service_server *server,
 
 void bdStorage::upload_files(service_server *server,
                              byte_buffer *buffer) const {
-  uint64_t owner;
-  uint32_t numfiles;
+  uint64_t owner{};
+  uint32_t numfiles{};
   std::string game, platform;
 
   buffer->read_string(&game);
@@ -178,19 +219,19 @@ void bdStorage::upload_files(service_server *server,
   buffer->read_uint32(&numfiles);
 
   service_reply reply = server->create_reply(this->task_id());
+  bool all_saved = true;
 
-  for (uint32_t i = 0; i < numfiles; i++) {
+  for (uint32_t i = 0; i < numfiles && buffer->has_more_data(); i++) {
     std::string filename, data;
-    uint32_t unk;
-    bool priv;
+    uint32_t unk{};
+    bool priv{};
 
     buffer->read_string(&filename);
     buffer->read_blob(&data);
     buffer->read_uint32(&unk);
     buffer->read_bool(&priv);
 
-    const std::filesystem::path path = get_user_file_path(filename);
-    utils::io::write_file(path, data);
+    all_saved &= write_user_file(get_user_file_path(filename), data);
 
     std::unique_ptr<bdFile2> info = std::make_unique<bdFile2>();
 
@@ -210,13 +251,21 @@ void bdStorage::upload_files(service_server *server,
     reply.add(info);
   }
 
+  if (!all_saved) {
+    server
+        ->create_reply(this->task_id(),
+                       game::dw::bdLobbyErrorCode::HANDLE_TASK_FAILED)
+        .send();
+    return;
+  }
+
   reply.send();
 }
 
 void bdStorage::upload_files_new(service_server *server,
                                  byte_buffer *buffer) const {
-  uint64_t owner;
-  uint32_t numfiles;
+  uint64_t owner{};
+  uint32_t numfiles{};
   std::string game, platform;
 
   buffer->read_string(&game);
@@ -225,19 +274,19 @@ void bdStorage::upload_files_new(service_server *server,
   buffer->read_uint32(&numfiles);
 
   service_reply reply = server->create_reply(this->task_id());
+  bool all_saved = true;
 
-  for (uint32_t i = 0; i < numfiles; i++) {
+  for (uint32_t i = 0; i < numfiles && buffer->has_more_data(); i++) {
     std::string filename, data;
-    uint32_t version;
-    bool priv;
+    uint32_t version{};
+    bool priv{};
 
     buffer->read_string(&filename);
     buffer->read_blob(&data);
     buffer->read_uint32(&version);
     buffer->read_bool(&priv);
 
-    const std::filesystem::path path = get_user_file_path(filename);
-    utils::io::write_file(path, data);
+    all_saved &= write_user_file(get_user_file_path(filename), data);
 
     std::unique_ptr<bdContextUserStorageFileInfo> info =
         std::make_unique<bdContextUserStorageFileInfo>();
@@ -256,6 +305,14 @@ void bdStorage::upload_files_new(service_server *server,
     reply.add(info);
   }
 
+  if (!all_saved) {
+    server
+        ->create_reply(this->task_id(),
+                       game::dw::bdLobbyErrorCode::HANDLE_TASK_FAILED)
+        .send();
+    return;
+  }
+
   reply.send();
 }
 
@@ -263,13 +320,13 @@ void bdStorage::get_files(service_server *server, byte_buffer *buffer) const {
   std::string context;
   buffer->read_string(&context);
 
-  uint32_t count;
+  uint32_t count{};
   buffer->read_uint32(&count);
 
   std::vector<std::pair<uint64_t, std::string>> user_ctxs;
 
-  for (uint32_t i = 0u; i < count; i++) {
-    uint64_t user_id;
+  for (uint32_t i = 0u; i < count && buffer->has_more_data(); i++) {
+    uint64_t user_id{};
     std::string acc_type;
     buffer->read_uint64(&user_id);
     buffer->read_string(&acc_type);
@@ -277,11 +334,12 @@ void bdStorage::get_files(service_server *server, byte_buffer *buffer) const {
     user_ctxs.emplace_back(user_id, acc_type);
   }
 
+  count = 0;
   buffer->read_uint32(&count);
 
   std::vector<std::string> filenames;
 
-  for (uint32_t i = 0u; i < count; i++) {
+  for (uint32_t i = 0u; i < count && buffer->has_more_data(); i++) {
     std::string filename;
     buffer->read_string(&filename);
     filenames.push_back(std::move(filename));
@@ -291,8 +349,13 @@ void bdStorage::get_files(service_server *server, byte_buffer *buffer) const {
   for (size_t i = 0u; i < filenames.size(); i++) {
     std::unique_ptr<bdFileQueryResult> entry =
         std::make_unique<bdFileQueryResult>();
-    entry->user_id = user_ctxs.at(i).first;
-    entry->platform = user_ctxs.at(i).second;
+    if (!user_ctxs.empty()) {
+      // One user can ask for several files
+      const auto &[user_id, platform] =
+          user_ctxs[std::min(i, user_ctxs.size() - 1)];
+      entry->user_id = user_id;
+      entry->platform = platform;
+    }
     entry->filename = filenames.at(i);
     entry->errorcode = game::dw::bdLobbyErrorCode::BD_NO_ERROR;
 

@@ -7,6 +7,13 @@
 #include <utils/cryptography.hpp>
 
 namespace demonware {
+namespace {
+// Only used by the thread the servers run on
+int32_t message_count = 0;
+} // namespace
+
+void encrypted_reply::reset_message_count() { message_count = 0; }
+
 std::string unencrypted_reply::data() {
   byte_buffer result;
   result.set_use_data_types(false);
@@ -45,8 +52,7 @@ std::string encrypted_reply::data() {
       utils::cryptography::aes::encrypt(aligned_data, seed, get_encrypt_key());
 
   // header : encrypted service data : hash
-  static auto msg_count = 0;
-  msg_count++;
+  const int32_t msg_count = ++message_count;
 
   byte_buffer response;
   response.set_use_data_types(false);

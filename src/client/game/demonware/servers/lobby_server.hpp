@@ -24,7 +24,12 @@ public:
 private:
   std::unordered_map<uint8_t, std::unique_ptr<service>> services_;
 
+  // Received data that isn't a whole message yet
+  std::string received_;
+
   void handle(const std::string &packet) override;
+  void handle_client_header(const std::string &packet);
+  void handle_message(const std::string &message);
   void call_service(uint8_t id, const std::string &data);
 };
 } // namespace demonware

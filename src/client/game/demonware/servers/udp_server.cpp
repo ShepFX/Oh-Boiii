@@ -3,6 +3,10 @@
 #include "udp_server.hpp"
 
 namespace demonware {
+std::atomic<size_t> udp_server::pending_packets_{0};
+
+bool udp_server::any_pending_data() { return pending_packets_ != 0; }
+
 void udp_server::handle_input(const char *buf, size_t size,
                               endpoint_data endpoint) {
   in_queue_.access([&](in_queue &queue) {
@@ -12,6 +16,7 @@ void udp_server::handle_input(const char *buf, size_t size,
 
     queue.emplace(std::move(p));
   });
+  wake();
 }
 
 size_t udp_server::handle_output(SOCKET socket, char *buf, size_t size,
@@ -30,6 +35,7 @@ size_t udp_server::handle_output(SOCKET socket, char *buf, size_t size,
 
     auto data = std::move(queue.front());
     queue.pop();
+    --pending_packets_;
 
     const auto copy_size = std::min(size, data.data.size());
     std::memcpy(buf, data.data.data(), copy_size);
@@ -58,14 +64,11 @@ void udp_server::send(const endpoint_data &endpoint, std::string data) {
     p.address = endpoint.address;
 
     map[endpoint.socket].emplace(std::move(p));
+    ++pending_packets_;
   });
 }
 
 void udp_server::frame() {
-  if (this->in_queue_.get_raw().empty()) {
-    return;
-  }
-
   while (true) {
     in_packet packet{};
     const auto result = this->in_queue_.access<bool>([&](in_queue &queue) {
@@ -82,7 +85,12 @@ void udp_server::frame() {
       break;
     }
 
-    this->handle(packet.endpoint, std::move(packet.data));
+    try {
+      this->handle(packet.endpoint, packet.data);
+    } catch (const std::exception &e) {
+      printf("[DW]: %s could not handle a packet: %s\n",
+             this->get_name().data(), e.what());
+    }
   }
 }
 } // namespace demonware

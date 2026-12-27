@@ -48,6 +48,9 @@ void auth3_server::handle(const std::string &packet) {
 
   rapidjson::Document j;
   j.Parse(packet.data(), packet.size());
+  if (j.HasParseError() || !j.IsObject()) {
+    throw std::runtime_error("Invalid authentication request");
+  }
 
   if (j.HasMember("title_id") && j["title_id"].IsString()) {
     title_id = std::stoul(j["title_id"].GetString());
@@ -66,12 +69,19 @@ void auth3_server::handle(const std::string &packet) {
     auto &ed = j["extra_data"];
     extra_data.Parse(ed.GetString(), ed.GetStringLength());
 
-    if (extra_data.HasMember("token") && extra_data["token"].IsString()) {
+    if (!extra_data.HasParseError() && extra_data.IsObject() &&
+        extra_data.HasMember("token") && extra_data["token"].IsString()) {
       auto &token_field = extra_data["token"];
       std::string token_b64(token_field.GetString(),
                             token_field.GetStringLength());
       token = utils::cryptography::base64::decode(token_b64);
     }
+  }
+
+  // See `steam::user::RequestEncryptedAppTicket` for what is in it
+  constexpr size_t token_size = 32 + 24 + sizeof(uint64_t) + 64;
+  if (token.size() < token_size) {
+    throw std::runtime_error("Invalid authentication token");
   }
 
 #ifndef NDEBUG
@@ -92,7 +102,7 @@ void auth3_server::handle(const std::string &packet) {
   ticket.m_timeIssued = static_cast<uint32_t>(time(nullptr));
   ticket.m_timeExpires = ticket.m_timeIssued + 30000;
   ticket.m_licenseID = 0;
-  ticket.m_userID = reinterpret_cast<uint64_t>(token.data() + 56);
+  std::memcpy(&ticket.m_userID, token.data() + 56, sizeof(ticket.m_userID));
   strscpy(ticket.m_username, token.data());
   std::memcpy(ticket.m_sessionKey, session_key.data(), 24);
 
@@ -118,7 +128,7 @@ void auth3_server::handle(const std::string &packet) {
   const auto now = time(nullptr);
   tm gmtm{};
   gmtime_s(&gmtm, &now);
-  strftime(date, 64, "%a, %d %b %G %T", &gmtm);
+  strftime(date, 64, "%a, %d %b %Y %T", &gmtm);
 
   rapidjson::Document extra;
   extra.SetObject();

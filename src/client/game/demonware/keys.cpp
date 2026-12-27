@@ -76,8 +76,9 @@ void derive_keys_s1() {
   const auto out_1 =
       utils::cryptography::sha1::compute(packet_buffer); // out_1 size 20
 
-  auto data_3 =
-      utils::cryptography::hmac_sha1::compute(data.m_session_key, out_1);
+  // The key isn't followed by a zero once the response was calculated
+  auto data_3 = utils::cryptography::hmac_sha1::compute(
+      std::string(data.m_session_key, sizeof(data.m_session_key)), out_1);
 
   char out_2[16];
   calculate_hmacs_s1(data_3.data(), 20, "CLIENTCHAL", 10, out_2, 16);
@@ -102,6 +103,8 @@ void derive_keys_s1() {
   printf("[DW] Bravo 6, going dark.\n");
 #endif
 }
+
+void reset_packet_hash() { packet_buffer.clear(); }
 
 void queue_packet_to_hash(const std::string &packet) {
   packet_buffer.append(packet);

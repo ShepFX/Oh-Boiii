@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base_server.hpp"
+#include <atomic>
 #include <queue>
 #include <stdexcept>
 #include <string>
@@ -34,6 +35,10 @@ public:
                        int *addrlen);
   bool pending_data(SOCKET socket);
 
+  // Whether any of these servers has a packet for any socket. Cheap enough to
+  // ask for every packet the game receives.
+  static bool any_pending_data();
+
   void frame() override;
 
 protected:
@@ -55,6 +60,8 @@ private:
   using in_queue = std::queue<in_packet>;
   using out_queue = std::queue<out_packet>;
   using socket_queue_map = std::unordered_map<SOCKET, out_queue>;
+
+  static std::atomic<size_t> pending_packets_;
 
   utils::concurrency::container<in_queue> in_queue_;
   utils::concurrency::container<socket_queue_map> out_queue_;

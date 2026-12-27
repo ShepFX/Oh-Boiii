@@ -5,34 +5,28 @@
 namespace demonware {
 void tcp_server::handle_input(const char *buf, size_t size) {
   in_queue_.access([&](data_queue &queue) { queue.emplace(buf, size); });
+  wake();
 }
 
 size_t tcp_server::handle_output(char *buf, size_t size) {
-  if (out_queue_.get_raw().empty()) {
-    return 0;
-  }
-
-  return out_queue_.access<size_t>([&](stream_queue &queue) {
-    for (size_t i = 0; i < size; ++i) {
-      if (queue.empty()) {
-        return i;
-      }
-
-      buf[i] = queue.front();
-      queue.pop();
+  return out_stream_.access<size_t>([&](out_stream &stream) {
+    const size_t count = std::min(size, stream.data.size() - stream.position);
+    std::memcpy(buf, stream.data.data() + stream.position, count);
+    stream.position += count;
+    if (stream.position == stream.data.size()) {
+      stream = {};
     }
-
-    return size;
+    return count;
   });
 }
 
-bool tcp_server::pending_data() { return !this->out_queue_.get_raw().empty(); }
+bool tcp_server::pending_data() const {
+  return out_stream_.access<bool>([](const out_stream &stream) {
+    return stream.position < stream.data.size();
+  });
+}
 
 void tcp_server::frame() {
-  if (this->in_queue_.get_raw().empty()) {
-    return;
-  }
-
   while (true) {
     std::string packet{};
     const auto result = this->in_queue_.access<bool>([&](data_queue &queue) {
@@ -49,15 +43,20 @@ void tcp_server::frame() {
       break;
     }
 
-    this->handle(packet);
+    try {
+      this->handle(packet);
+    } catch (const std::exception &e) {
+      printf("[DW]: %s could not handle a request: %s\n",
+             this->get_name().data(), e.what());
+    }
   }
 }
 
 void tcp_server::send(const std::string &data) {
-  out_queue_.access([&](stream_queue &queue) {
-    for (const auto &val : data) {
-      queue.push(val);
-    }
-  });
+  out_stream_.access([&](out_stream &stream) { stream.data += data; });
+}
+
+void tcp_server::discard_output() {
+  out_stream_.access([](out_stream &stream) { stream = {}; });
 }
 } // namespace demonware

@@ -7,7 +7,7 @@
 namespace demonware {
 void stun_server::handle(const endpoint_data &endpoint,
                          const std::string &packet) {
-  uint8_t type, version, padding;
+  uint8_t type{}, version{}, padding{};
 
   byte_buffer buffer(packet);
   buffer.set_use_data_types(false);

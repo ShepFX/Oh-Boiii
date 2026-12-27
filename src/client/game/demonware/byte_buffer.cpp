@@ -76,7 +76,7 @@ bool byte_buffer::read_string(std::string *output) {
 }
 
 bool byte_buffer::read_string(char **output) {
-  if (!this->read_data_type(16))
+  if (!this->read_data_type(16) || !this->has_more_data())
     return false;
 
   *output = this->buffer_.data() + this->current_byte_;
@@ -86,7 +86,7 @@ bool byte_buffer::read_string(char **output) {
 }
 
 bool byte_buffer::read_string(char *output, const int length) {
-  if (!this->read_data_type(16))
+  if (!this->read_data_type(16) || !this->has_more_data())
     return false;
 
   utils::string::copy(output, static_cast<size_t>(length),
@@ -113,8 +113,11 @@ bool byte_buffer::read_blob(char **output, int *length) {
     return false;
   }
 
-  unsigned int size;
-  this->read_uint32(&size);
+  unsigned int size = 0;
+  if (!this->read_uint32(&size) ||
+      size > this->buffer_.size() - this->current_byte_) {
+    return false;
+  }
 
   *output = this->buffer_.data() + this->current_byte_;
   *length = static_cast<int>(size);
@@ -128,9 +131,8 @@ bool byte_buffer::read_data_type(const char expected) {
   if (!this->use_data_types_)
     return true;
 
-  char type;
-  this->read(1, &type);
-  return type == expected;
+  char type{};
+  return this->read(1, &type) && type == expected;
 }
 
 bool byte_buffer::read_array_header(const unsigned char expected,
@@ -144,7 +146,7 @@ bool byte_buffer::read_array_header(const unsigned char expected,
   if (!this->read_data_type(expected + 100))
     return false;
 
-  uint32_t array_size, el_count;
+  uint32_t array_size = 0, el_count = 0;
   if (!this->read_uint32(&array_size))
     return false;
 
@@ -155,7 +157,7 @@ bool byte_buffer::read_array_header(const unsigned char expected,
   if (element_count)
     *element_count = el_count;
   if (element_size)
-    *element_size = array_size / el_count;
+    *element_size = el_count ? array_size / el_count : 0;
 
   return true;
 }
