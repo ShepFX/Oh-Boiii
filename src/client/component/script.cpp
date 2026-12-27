@@ -1273,28 +1273,51 @@ void clear_script_memory() {
   allocator.clear();
 }
 
+// Adds the debug info of our scripts to the game's archive. Servers can share a
+// game folder, so the archive is only written when something in it changed, and
+// is swapped in as a whole.
 void rebuild_script_gdb() {
-  const std::filesystem::path scriptgdb_archive_path =
+  const std::filesystem::path archive_path =
       get_game_path() / "zone" / "scriptgdb.zip";
+  std::filesystem::path new_archive_path = archive_path;
+  new_archive_path += "." + std::to_string(GetCurrentProcessId());
 
-  if (std::filesystem::exists(scriptgdb_archive_path)) {
-    const std::string data = utils::io::read_file(scriptgdb_archive_path);
-    try {
-      const std::unordered_map<std::string, std::vector<uint8_t>>
-          existing_entries = utils::compression::zip::extract(data);
-      for (const auto &[key, value] : existing_entries) {
-        if (!script_gdbs.contains(key)) {
-          script_gdbs[key] = std::move(value);
-        }
-      }
-    } catch (...) {
+  try {
+    std::string data;
+    std::unordered_map<std::string, std::vector<uint8_t>> existing_entries;
+    if (utils::io::read_file(archive_path, &data)) {
+      existing_entries = utils::compression::zip::extract(data);
     }
-    std::filesystem::remove(scriptgdb_archive_path);
-  }
 
-  utils::compression::zip::write_file(
-      scriptgdb_archive_path,
-      std::vector(script_gdbs.begin(), script_gdbs.end()));
+    bool changed = false;
+    for (const auto &[name, gdb] : script_gdbs) {
+      const auto existing = existing_entries.find(name);
+      if (existing == existing_entries.end() || existing->second != gdb) {
+        changed = true;
+        break;
+      }
+    }
+
+    // Keeps what it already has for the scripts of other mods
+    for (auto &[name, gdb] : existing_entries) {
+      if (!script_gdbs.contains(name)) {
+        script_gdbs[name] = std::move(gdb);
+      }
+    }
+
+    if (!changed) {
+      return;
+    }
+
+    utils::compression::zip::write_file(
+        new_archive_path, std::vector(script_gdbs.begin(), script_gdbs.end()));
+    std::filesystem::rename(new_archive_path, archive_path);
+  } catch (const std::exception &e) {
+    // Only error messages in the game use it
+    printf("Unable to update scriptgdb.zip: %s\n", e.what());
+    std::error_code ec;
+    std::filesystem::remove(new_archive_path, ec);
+  }
 }
 
 int32_t CG_TestServerScriptChecksum_AlwaysMatch() { return 1; }

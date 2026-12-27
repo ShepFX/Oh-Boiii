@@ -356,20 +356,30 @@ ast_ptr parse_postfix(parser_state &s) {
   while (true) {
     if (s.check(token_type::t_dot)) {
       s.advance();
-      if (s.check(token_type::t_identifier)) {
-        const token &field_tok = s.advance();
-        if (field_tok.value == "size") {
-          const ast_ptr size_node = make_node(node_type::n_size, "size",
-                                              field_tok.line, field_tok.column);
-          size_node->children.push_back(std::move(expr));
-          expr = size_node;
-        } else {
-          const ast_ptr field =
-              make_node(node_type::n_field_access, field_tok.value,
-                        field_tok.line, field_tok.column);
-          field->children.push_back(std::move(expr));
-          expr = field;
-        }
+      // Fields can share a name with a keyword, such as `level.world`
+      const std::string &field_name = s.current().value;
+      if (field_name.empty() || s.check(token_type::t_string) ||
+          s.check(token_type::t_istring) ||
+          s.check(token_type::t_hash_string) ||
+          (std::isalpha(static_cast<unsigned char>(field_name[0])) == 0 &&
+           field_name[0] != '_')) {
+        throw std::runtime_error(
+            "Expected field name after '.' at line " +
+            std::to_string(s.current().line) + ", column " +
+            std::to_string(s.current().column) + " (got '" + field_name + "')");
+      }
+      const token &field_tok = s.advance();
+      if (field_tok.value == "size") {
+        const ast_ptr size_node = make_node(node_type::n_size, "size",
+                                            field_tok.line, field_tok.column);
+        size_node->children.push_back(std::move(expr));
+        expr = size_node;
+      } else {
+        const ast_ptr field =
+            make_node(node_type::n_field_access, field_tok.value,
+                      field_tok.line, field_tok.column);
+        field->children.push_back(std::move(expr));
+        expr = field;
       }
       continue;
     }
