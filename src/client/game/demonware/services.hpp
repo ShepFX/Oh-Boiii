@@ -41,8 +41,6 @@
 #include "services/bdFacebook.hpp" // IWYU pragma: export
 // 52
 // #include "services/bdTags.hpp" // IWYU pragma: export
-// 58
-#include "services/bdPooledStorage.hpp" // IWYU pragma: export
 // 67
 #include "services/bdEventLog.hpp" // IWYU pragma: export
 // 68

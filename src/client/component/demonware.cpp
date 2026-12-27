@@ -10,11 +10,9 @@
 
 #include <game/demonware/server_registry.hpp>
 #include <game/demonware/servers/auth3_server.hpp>
-#include <game/demonware/servers/film_server.hpp>
 #include <game/demonware/servers/lobby_server.hpp>
 #include <game/demonware/servers/stun_server.hpp>
 #include <game/demonware/servers/umbrella_server.hpp>
-#include <game/demonware/services/bdPooledStorage.hpp>
 
 #include "localized_strings.hpp"
 
@@ -49,7 +47,6 @@ bool socket_link(const SOCKET socket, const uint32_t address) {
   socket_map.access([&](std::unordered_map<SOCKET, tcp_server *> &map) {
     map[socket] = server;
   });
-  server->connect();
 
   return true;
 }
@@ -398,10 +395,6 @@ struct component final : generic_component {
     tcp_servers.create<auth3_server>("ops3-pc-auth3.prod.demonware.net");
     tcp_servers.create<lobby_server>("ops3-pc-lobby.prod.demonware.net");
     tcp_servers.create<umbrella_server>("prod.umbrella.demonware.net");
-
-    // Apart, as a server handles one upload at a time
-    tcp_servers.create<film_server>(bdPooledStorage::FILM_HOST);
-    tcp_servers.create<film_server>(bdPooledStorage::SUMMARY_HOST);
   }
 
   void post_load() override {

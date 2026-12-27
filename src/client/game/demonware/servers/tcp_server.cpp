@@ -3,14 +3,8 @@
 #include "tcp_server.hpp"
 
 namespace demonware {
-void tcp_server::connect() {
-  in_queue_.access([](auto &queue) { queue.emplace(std::nullopt); });
-  wake();
-}
-
 void tcp_server::handle_input(const char *buf, size_t size) {
-  in_queue_.access(
-      [&](auto &queue) { queue.emplace(std::in_place, buf, size); });
+  in_queue_.access([&](data_queue &queue) { queue.emplace(buf, size); });
   wake();
 }
 
@@ -34,8 +28,8 @@ bool tcp_server::pending_data() const {
 
 void tcp_server::frame() {
   while (true) {
-    std::optional<std::string> packet{};
-    const auto result = this->in_queue_.access<bool>([&](auto &queue) {
+    std::string packet{};
+    const auto result = this->in_queue_.access<bool>([&](data_queue &queue) {
       if (queue.empty()) {
         return false;
       }
@@ -50,11 +44,7 @@ void tcp_server::frame() {
     }
 
     try {
-      if (packet) {
-        this->handle(*packet);
-      } else {
-        this->handle_connect();
-      }
+      this->handle(packet);
     } catch (const std::exception &e) {
       printf("[DW]: %s could not handle a request: %s\n",
              this->get_name().data(), e.what());

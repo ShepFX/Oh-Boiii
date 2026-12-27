@@ -263,31 +263,6 @@ public:
   }
 };
 
-// Where to upload a file to
-class bdURL final : public bdTaskResult {
-public:
-  std::string url;
-  uint16_t server_id;
-  std::string server_filename;
-  uint64_t file_id;
-
-  void serialize(byte_buffer *buffer) override {
-    buffer->write_string(this->url);
-    buffer->write_uint16(this->server_id);
-    buffer->write_string(this->server_filename);
-    buffer->write_uint64(this->file_id);
-  }
-};
-
-class bdFileID final : public bdTaskResult {
-public:
-  uint64_t file_id{};
-
-  void serialize(byte_buffer *buffer) override {
-    buffer->write_uint64(this->file_id);
-  }
-};
-
 struct bdSockAddr final {
   bdSockAddr() : in_un(), m_family(AF_INET) {}
 
