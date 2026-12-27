@@ -40,6 +40,8 @@ struct row {
   std::string map_name;
   std::string gametype_name;
   bool favorite{};
+  // Not one of the game's own maps or its DLC
+  bool custom_map{};
 };
 
 // Without force, only when the servers are getting old

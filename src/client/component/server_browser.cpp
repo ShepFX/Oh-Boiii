@@ -7,6 +7,7 @@
 #include "party.hpp"
 #include "scheduler.hpp"
 #include "server_list.hpp"
+#include "workshop/workshop.hpp"
 
 #include <steam/interfaces/matchmaking_servers.hpp>
 
@@ -241,6 +242,16 @@ void add_server(browser_state &s, server_source &from, server item) {
   s.outdated = true;
 }
 
+bool is_favorite(const game::net::netadr_t &address) {
+  return server_list::get_favorite_servers().access<bool>(
+      [&](const server_list::server_list &servers) {
+        return std::ranges::any_of(
+            servers, [&](const game::net::netadr_t &favorite) {
+              return network::are_addresses_equal(favorite, address);
+            });
+      });
+}
+
 void handle_response(const source id, const uint32_t generation,
                      const bool success, const game::net::netadr_t &host,
                      const utils::info_string &info, const uint32_t ping) {
@@ -253,7 +264,10 @@ void handle_response(const source id, const uint32_t generation,
       return;
     }
     --from.pending;
-    if (item) {
+    if (id == source::favorites &&
+        !is_favorite(network::address_from_string(address))) {
+      // Removed while we waited for the answer
+    } else if (item) {
       add_server(s, from, *item);
     } else if (id == source::favorites || id == source::recent) {
       // Still listed, as the player put it there
@@ -394,16 +408,6 @@ void refresh_source(const source id, const clock::duration lifetime) {
     break;
   }
 }
-
-bool is_favorite(const game::net::netadr_t &address) {
-  return server_list::get_favorite_servers().access<bool>(
-      [&](const server_list::server_list &servers) {
-        return std::ranges::any_of(
-            servers, [&](const game::net::netadr_t &favorite) {
-              return network::are_addresses_equal(favorite, address);
-            });
-      });
-}
 } // namespace
 
 void refresh(const bool force) {
@@ -451,6 +455,8 @@ std::optional<row> get_row(const int32_t index) {
   if (result) {
     result->favorite =
         is_favorite(network::address_from_string(result->item.address));
+    result->custom_map =
+        !result->item.map.empty() && !workshop::is_stock_map(result->item.map);
   }
   return result;
 }
@@ -517,15 +523,27 @@ void toggle_favorite(const std::string &address) {
   if (!network::is_ip_address(server)) {
     return;
   }
-  if (is_favorite(server)) {
+  const bool remove = is_favorite(server);
+  if (remove) {
     server_list::remove_favorite_server(server);
   } else {
     server_list::add_favorite_server(server);
   }
-  get_state().access([](browser_state &s) {
+  get_state().access([&](browser_state &s) {
+    // Shows on the favorites tab right away, without asking the servers again
+    server_source &favorites = s.get(source::favorites);
+    if (remove) {
+      favorites.servers.erase(address);
+    } else {
+      const server_source &from = s.get(source_of(s.current_tab));
+      const auto listed = from.servers.find(address);
+      if (listed != from.servers.end()) {
+        add_server(s, favorites, server_browser::server{listed->second.item});
+      }
+    }
+    favorites.refreshed.reset();
     s.outdated = true;
     s.hold = true;
-    s.get(source::favorites).refreshed.reset();
   });
 }
 
