@@ -32,6 +32,38 @@ DataSources.OptionPCGraphicsFsrSharpness = DataSourceHelpers.ListSetup("PC.Optio
   }
 end, true)
 
+-- The game's own list goes up in steps of 10, so the resolution FSR picked has
+-- to be added or the option would show nothing
+DataSources.OptionPCGraphicsRenderResolution = DataSourceHelpers.ListSetup(
+  "PC.OptionPCGraphicsRenderResolution",
+  function()
+    local width, height = string.match(Engine.GetHardwareProfileValueAsString("r_mode"), "(%d+)x(%d+)")
+    local current = tonumber(Engine.GetHardwareProfileValueAsString("r_sceneResolutionMultiplier"))
+    local percentages = {}
+    local listed = false
+    for percent = 50, Engine.GetMaxSceneResolutionMultiplier(width, height), 10 do
+      listed = listed or percent == current
+      table.insert(percentages, percent)
+    end
+    if current and not listed then
+      table.insert(percentages, current)
+      table.sort(percentages)
+    end
+
+    local options = {}
+    for _, percent in ipairs(percentages) do
+      table.insert(options, {
+        models = {
+          value = percent,
+          valueDisplay = string.format("%d%% - %dx%d", percent, percent * width / 100, percent * height / 100),
+        },
+      })
+    end
+    return options
+  end,
+  true
+)
+
 local pendingGpuPreference = nil
 local pendingDvars = {}
 
@@ -72,6 +104,8 @@ CoD.PCUtil.RevertUnsavedGraphicsOptions = function(...)
 end
 
 DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphicsVideo", function(controller)
+  -- The game's menu shows 14 rows and gives a script error when a dropdown opens
+  -- in a longer list, so there's no room left here
   local videoSettings = {}
   table.insert(videoSettings, {
     models = {
@@ -144,7 +178,7 @@ DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphics
       label = "PLATFORM_SCENE_RESOLUTION_RATIO",
       description = "PLATFORM_SCENE_RESOLUTION_RATIO_DESC",
       profileVarName = "r_sceneResolutionMultiplier",
-      datasource = "OptionPCGraphicsSceneResolution",
+      datasource = "OptionPCGraphicsRenderResolution",
       widgetType = "dropdown",
       disabledFunction = function()
         return getFsrMode() ~= 0
@@ -166,7 +200,7 @@ DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphics
       datasource = "OptionPCGraphicsFsr",
       widgetType = "dropdown",
     },
-    properties = CoD.PCUtil.OptionsGenericDropdownProperties,
+    properties = CoD.PCUtil.DependantDropdownProperties,
   })
   table.insert(videoSettings, {
     models = {
@@ -221,12 +255,6 @@ DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphics
       widgetType = "slider",
     },
     properties = CoD.PCUtil.OptionsGenericSliderProperties,
-  })
-  table.insert(videoSettings, {
-    models = {
-      widgetType = "spacer",
-      height = 32,
-    },
   })
   table.insert(videoSettings, {
     models = {
