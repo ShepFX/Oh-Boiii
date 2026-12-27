@@ -7,10 +7,15 @@ end
 
 local ORANGE = { 1, 0.55, 0.1 }
 local POLL_MS = 100
+-- Long enough to be seen when a download is over in a moment
+local MIN_VISIBLE_MS = 2000
 local PANEL_WIDTH = 380
 local PANEL_HEIGHT = 112
 local PANEL_RIGHT = 64
 local PANEL_BOTTOM = 96
+-- Joining a server waits for this one, so it goes in the middle
+local JOIN_PANEL_SCALE = 1.5
+local JOIN_PANEL_BOTTOM = 130
 local PADDING = 14
 local BAR_WIDTH = PANEL_WIDTH - PADDING * 2
 local TEXT_FONT = "fonts/RefrigeratorDeluxe-Regular.ttf"
@@ -104,11 +109,19 @@ local function createCancelButton()
   return button
 end
 
-local function createPanel()
+local function createPanel(joining)
   local panel = LUI.UIElement.new()
-  panel:setLeftRight(false, true, -PANEL_RIGHT - PANEL_WIDTH, -PANEL_RIGHT)
-  panel:setTopBottom(false, true, -PANEL_BOTTOM - PANEL_HEIGHT, -PANEL_BOTTOM)
-  panel:setPriority(1000)
+  if joining then
+    panel:setLeftRight(false, false, -PANEL_WIDTH / 2, PANEL_WIDTH / 2)
+    panel:setTopBottom(false, true, -JOIN_PANEL_BOTTOM - PANEL_HEIGHT, -JOIN_PANEL_BOTTOM)
+    panel:setScale(JOIN_PANEL_SCALE)
+  else
+    panel:setLeftRight(false, true, -PANEL_RIGHT - PANEL_WIDTH, -PANEL_RIGHT)
+    panel:setTopBottom(false, true, -PANEL_BOTTOM - PANEL_HEIGHT, -PANEL_BOTTOM)
+  end
+  panel.joining = joining
+  panel.visibleFor = 0
+  panel:setPriority(9999)
   panel:setForceMouseEventDispatch(true)
 
   panel:addElement(newImage(0, PANEL_WIDTH, 0, PANEL_HEIGHT, { 0.06, 0.06, 0.07 }, 0.92))
@@ -134,20 +147,36 @@ local function createPanel()
   return panel
 end
 
+local function closePanel(root)
+  if root.downloadPanel then
+    root.downloadPanel:close()
+    root.downloadPanel = nil
+  end
+end
+
 local function updatePanel(root, state)
+  local panel = root.downloadPanel
+  if panel then
+    panel.visibleFor = panel.visibleFor + POLL_MS
+  end
   if not state.active then
-    if root.downloadPanel then
-      root.downloadPanel:close()
-      root.downloadPanel = nil
+    if panel and panel.visibleFor >= MIN_VISIBLE_MS then
+      closePanel(root)
+    elseif panel then
+      panel.cancelButton:setAlpha(0)
     end
     return
   end
-  if not root.downloadPanel then
-    root.downloadPanel = createPanel()
-    root:addElement(root.downloadPanel)
+  if panel and panel.joining ~= state.joining then
+    closePanel(root)
+    panel = nil
+  end
+  if not panel then
+    panel = createPanel(state.joining)
+    root.downloadPanel = panel
+    root:addElement(panel)
   end
 
-  local panel = root.downloadPanel
   local progress = state.total > 0 and math.min(state.done / state.total, 1) or 0
   panel.title:setText(shorten(state.title, MAX_TITLE_LENGTH))
   panel.status:setText(shorten(state.status, MAX_STATUS_LENGTH))
@@ -213,33 +242,106 @@ local function openQuestion(root, controller, id, title, message)
   return true
 end
 
-local function install(root, controller)
-  local handledQuestion = nil
-  local canAsk = true
+local controller = Engine.GetPrimaryController()
+-- The menus are on the first one. The others are for players in a match.
+local ROOT_NAMES = { "UIRootFull", "UIRoot" .. controller }
 
-  -- On the UI root, so it stays while menus open and close
-  root:addElement(LUI.UITimer.newElementTimer(POLL_MS, false, function()
-    -- When a question can't be shown here, the client shows it another way
-    local state = game.polldownloads(canAsk)
-    updatePanel(root, state)
-
-    if not state.question_id then
-      canAsk = true
-    elseif state.question_id ~= handledQuestion then
-      handledQuestion = state.question_id
-      local ok, opened =
-        pcall(openQuestion, root, controller, state.question_id, state.question_title, state.question_message)
-      canAsk = ok and opened
-      if not ok then
-        Engine.PrintInfo(Enum.consoleLabel.LABEL_DEFAULT, "Could not show a question: " .. tostring(opened) .. "\n")
-      end
+local function hasMenu(root)
+  local child = root:getFirstChild()
+  while child do
+    if child.menuName then
+      return true
     end
-  end))
+    child = child:getNextSibling()
+  end
+  return false
 end
 
-local controller = Engine.GetPrimaryController()
-local root = LUI.roots["UIRoot" .. controller]
-if root and not root.downloadsInstalled then
+-- The UI root with the menus the player is looking at
+local function findMenuRoot()
+  local first = nil
+  for _, name in ipairs(ROOT_NAMES) do
+    local root = LUI.roots[name]
+    if root and hasMenu(root) then
+      return root
+    end
+    first = first or root
+  end
+  return first
+end
+
+local handledQuestion = nil
+local canAsk = true
+local failed = false
+
+local function printLine(text)
+  Engine.PrintInfo(Enum.consoleLabel.LABEL_DEFAULT, text .. "\n")
+end
+
+local function update(root)
+  -- When a question can't be shown here, the client shows it another way
+  local state = game.polldownloads(canAsk)
+  updatePanel(root, state)
+
+  if not state.question_id then
+    canAsk = true
+  elseif state.question_id ~= handledQuestion then
+    handledQuestion = state.question_id
+    local ok, opened =
+      pcall(openQuestion, root, controller, state.question_id, state.question_title, state.question_message)
+    canAsk = ok and opened
+    if not ok then
+      printLine("Could not show a question: " .. tostring(opened))
+    end
+  end
+end
+
+-- On the UI root, so it stays while menus open and close
+local function startTimer(root)
+  if root.downloadsTimer then
+    root.downloadsTimer:close()
+  end
+  closePanel(root)
+  root.downloadsTimer = LUI.UITimer.newElementTimer(POLL_MS, false, function()
+    if failed then
+      return
+    end
+    if findMenuRoot() ~= root then
+      closePanel(root)
+      return
+    end
+    local ok, err = pcall(update, root)
+    if not ok then
+      -- The client shows downloads another way once this stops asking for them
+      failed = true
+      pcall(closePanel, root)
+      printLine("Could not show downloads: " .. tostring(err))
+    end
+  end)
+  root:addElement(root.downloadsTimer)
+end
+
+local function install(root)
+  if root.downloadsInstalled then
+    return
+  end
   root.downloadsInstalled = true
-  install(root, controller)
+  startTimer(root)
+
+  -- This builds the root again, without what others added to it
+  local previousHandler = root.m_eventHandlers and root.m_eventHandlers.debug_reload
+  if previousHandler then
+    root:registerEventHandler("debug_reload", function(element, event)
+      local result = previousHandler(element, event)
+      startTimer(root)
+      return result
+    end)
+  end
+end
+
+for _, name in ipairs(ROOT_NAMES) do
+  local root = LUI.roots[name]
+  if root then
+    install(root)
+  end
 end

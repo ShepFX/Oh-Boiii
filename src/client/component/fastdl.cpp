@@ -25,7 +25,7 @@ namespace fastdl {
 namespace {
 constexpr std::chrono::milliseconds UI_INTERVAL{100};
 // Checking files that are already right is quick, so it isn't worth a flash of
-// the progress panel
+// the progress panel. Downloading always is.
 constexpr std::chrono::milliseconds UI_DELAY{700};
 constexpr std::chrono::seconds UNLOAD_TIMEOUT{60};
 
@@ -92,7 +92,8 @@ public:
     const auto now = std::chrono::steady_clock::now();
     const bool new_phase = progress.phase != this->phase_;
     if ((now - this->last_update_ < UI_INTERVAL && !new_phase) ||
-        now - this->started_ < UI_DELAY) {
+        (progress.phase != download_phase::downloading &&
+         now - this->started_ < UI_DELAY)) {
       return;
     }
     if (new_phase) {
@@ -116,6 +117,7 @@ public:
 
     downloads_ui::download_state state{};
     state.active = true;
+    state.joining = true;
     state.item_name = this->job_->content.server_name;
     state.status_line = describe(progress);
     state.downloaded_bytes = progress.bytes_done;
