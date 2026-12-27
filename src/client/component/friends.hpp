@@ -19,6 +19,9 @@ struct friend_entry {
   status state{status::offline};
   std::string server_address;
   std::string join_token;
+  // They invited us but we haven't added them, so they can't see or join our
+  // party. Not saved
+  bool invite_only{};
 };
 
 struct recent_player {
@@ -36,6 +39,7 @@ struct friend_server_info {
 
 void add_friend(uint64_t steam_id, const std::string &name);
 void remove_friend(uint64_t steam_id);
+// Only players we added ourselves, not ones who just invited us
 bool is_friend(uint64_t steam_id);
 void reload_from_disk();
 

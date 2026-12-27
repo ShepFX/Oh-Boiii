@@ -192,6 +192,7 @@ const (
 	host  = "203.0.113.10:3074"
 	guest = "203.0.113.20:3074"
 	token = "0123456789abcdef"
+	nonce = "fedcba9876543210"
 )
 
 func TestJoinIntroducesBothPlayers(t *testing.T) {
@@ -219,38 +220,96 @@ func TestLocalAddressMustBePrivate(t *testing.T) {
 func TestLiveEntriesCannotBeTakenOver(t *testing.T) {
 	h := newHarness(t)
 	h.packet(host, "privRegister "+token)
-	h.packet(host, "friendPublish 1 42 "+token)
+	h.packet(host, "friendPublish 2 42 "+nonce)
 	h.expect(h.packet(guest, "privRegister "+token))
-	h.packet(guest, "friendPublish 1 42 -")
+	h.packet(guest, "friendPublish 2 42 -")
 	h.expect(h.packet(guest, "friendLookup 1 aaaaaaaa 42"),
-		sent{addr(guest), "friendPresence 1 aaaaaaaa 42 " + token + " " + host})
+		sent{addr(guest), "friendOpen 1 aaaaaaaa 42 " + nonce})
 }
 
 func TestFriendLookup(t *testing.T) {
 	h := newHarness(t)
 	lookup := func() []sent { return h.packet(guest, "friendLookup 1 aaaaaaaa 42 192.168.1.9:3074") }
 	h.expect(lookup(), sent{addr(guest), "friendOffline 1 aaaaaaaa 42"})
-	h.packet(host, "friendPublish 1 42 - 192.168.1.5:3074")
+	h.packet(host, "friendPublish 2 42 -")
 	h.expect(lookup(), sent{addr(guest), "friendOnline 1 aaaaaaaa 42"})
-	h.packet(host, "friendPublish 1 42 "+token)
-	h.expect(lookup(), sent{addr(guest), "friendPresence 1 aaaaaaaa 42 " + token + " " + host})
+	h.packet(host, "friendPublish 2 42 "+nonce)
+	h.expect(lookup(), sent{addr(guest), "friendOpen 1 aaaaaaaa 42 " + nonce})
 	h.now = h.now.Add(playerLifetime + time.Second)
 	h.expect(lookup(), sent{addr(guest), "friendOffline 1 aaaaaaaa 42"})
+}
+
+func TestOnlyTheHostGivesOutItsAddress(t *testing.T) {
+	h := newHarness(t)
+	const askFriend = "friendAsk 1 aaaaaaaa 42 7 c0de 5169"
+	h.expect(h.packet(guest, askFriend))
+	h.packet(host, "friendPublish 2 42 -")
+	h.expect(h.packet(guest, askFriend))
+	h.packet(host, "friendPublish 2 42 "+nonce)
+
+	ask := func() string {
+		t.Helper()
+		packets := h.packet(guest, askFriend)
+		if len(packets) != 1 || packets[0].to != addr(host) {
+			t.Fatalf("got %v", packets)
+		}
+		fields := strings.Fields(strings.TrimPrefix(packets[0].text, "\xff\xff\xff\xff"))
+		if len(fields) != 6 || fields[0] != "partyAsk" || strings.Join(fields[3:], " ") != "7 c0de 5169" {
+			t.Fatalf("got %q", packets[0].text)
+		}
+		return fields[2]
+	}
+
+	id := ask()
+	h.expect(h.packet("203.0.113.99:3074", "partyAnswer 1 "+id+" "+token))
+	h.expect(h.packet(host, "partyAnswer 1 "+id+" -"), sent{addr(guest), "friendOnline 1 aaaaaaaa 42"})
+	h.expect(h.packet(host, "partyAnswer 1 "+id+" "+token))
+
+	id = ask()
+	h.expect(h.packet(host, "partyAnswer 1 "+id+" "+token),
+		sent{addr(guest), "friendPresence 1 aaaaaaaa 42 " + token + " " + host})
+
+	id = ask()
+	h.now = h.now.Add(askLifetime + time.Second)
+	h.expect(h.packet(host, "partyAnswer 1 "+id+" "+token))
+	ask()
+	h.now = h.now.Add(askLifetime + time.Second)
+	h.expire(h.now)
+	if len(h.asks) != 0 {
+		t.Fatal("kept an old ask")
+	}
+}
+
+func TestOlderBuildsShowAsOnlineOnly(t *testing.T) {
+	h := newHarness(t)
+	h.packet(host, "friendPublish 1 42 "+token+" 192.168.1.5:3074")
+	h.expect(h.packet(guest, "friendLookup 1 aaaaaaaa 42"), sent{addr(guest), "friendOnline 1 aaaaaaaa 42"})
+	h.expect(h.packet(guest, "friendAsk 1 aaaaaaaa 42 7 c0de 5169"))
+}
+
+func TestMalformedAsksAreIgnored(t *testing.T) {
+	h := newHarness(t)
+	h.packet(host, "friendPublish 2 42 "+nonce)
+	for _, ask := range []string{"1 aaaaaaaa 42 7 c0de", "1 aaaaaaaa 42 7 nothex 5169", "1 aaaaaaaa 42 0 c0de 5169",
+		"1 aaaaaaaa 42 7 c0de " + strings.Repeat("ab", maxProofLength), "1 short 42 7 c0de 5169"} {
+		h.expect(h.packet(guest, "friendAsk "+ask))
+	}
 }
 
 func TestInvite(t *testing.T) {
 	h := newHarness(t)
 	h.expect(h.packet(guest, "friendInvite 1 42 7 Someone"))
-	h.packet(guest, "friendPublish 1 7 -")
+	h.packet(guest, "friendPublish 2 7 -")
 	h.expect(h.packet(guest, "friendInvite 1 42 7 Someone"), sent{addr(guest), "friendInviteFailed 42"})
-	h.packet(host, "friendPublish 1 42 -")
+	h.packet(host, "friendPublish 2 42 -")
 	h.expect(h.packet(guest, "friendInvite 1 42 7 Some\none Else"), sent{addr(host), "friendInvite 1 7 Someone Else"})
 	h.expect(h.packet("203.0.113.99:3074", "friendInvite 1 42 7 Impostor"))
 }
 
 func FuzzHandle(f *testing.F) {
 	for _, seed := range []string{"heartbeat T7", "getservers T7 8 full empty", "infoResponse\n\\challenge\\x",
-		"privRegister " + token + " 192.168.1.5:3074", "friendInvite 1 42 7 name", "\\", " ", ""} {
+		"privRegister " + token + " 192.168.1.5:3074", "friendInvite 1 42 7 name",
+		"friendPublish 2 42 " + nonce, "friendAsk 1 aaaaaaaa 42 7 c0de 5169", "partyAnswer 1 x -", "\\", " ", ""} {
 		f.Add([]byte("\xff\xff\xff\xff" + seed))
 	}
 	f.Fuzz(func(t *testing.T, packet []byte) {

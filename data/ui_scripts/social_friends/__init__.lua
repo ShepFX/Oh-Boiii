@@ -349,7 +349,7 @@ end
 
 local function joinPlayer(hex)
   local player = hex and game.getsocialplayer(hex)
-  if not player or not player.friend then
+  if not player or not (player.friend or player.invited) then
     return false
   end
   game.connectsocialfriend(hex)
@@ -417,7 +417,7 @@ local function detailsButtons(controller)
     end
   end
 
-  if player.friend and player.server ~= "" and not inParty and not inGameLobby then
+  if (player.friend or player.invited) and player.server ~= "" and not inParty and not inGameLobby then
     add(player.invited and "Accept Invite" or "MENU_JOIN_GAME", function(menu, element, controllerIndex)
       joinPlayer(params.hex)
       GoBackToMenu(GoBack(menu, controllerIndex), controllerIndex, "Lobby")

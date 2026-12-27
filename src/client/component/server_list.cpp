@@ -351,6 +351,13 @@ constexpr std::string_view DEFAULT_HOSTS[] = {
 constexpr std::string_view LEGACY_DEFAULT_HOSTS[] = {"master.ezz.lol:20810",
                                                      "m.ezz.lol:20810"};
 
+bool contains(const std::vector<game::net::netadr_t> &addresses,
+              const game::net::netadr_t &address) {
+  return std::ranges::any_of(addresses, [&](const game::net::netadr_t &known) {
+    return known.addr == address.addr && known.port == address.port;
+  });
+}
+
 struct master_host {
   std::string name{};
   game::net::netadr_t address{};
@@ -426,10 +433,7 @@ std::vector<game::net::netadr_t> get_master_servers() {
     for (const master_host &host : hosts) {
       // Two names can lead to the same list
       if (host.address.type != game::net::netadrtype_t::BAD &&
-          std::ranges::none_of(
-              addresses, [&host](const game::net::netadr_t &known) {
-                return network::are_addresses_equal(known, host.address);
-              })) {
+          !contains(addresses, host.address)) {
         addresses.push_back(host.address);
       }
     }
@@ -437,20 +441,40 @@ std::vector<game::net::netadr_t> get_master_servers() {
   return addresses;
 }
 
-bool answered_by_every_master(std::vector<game::net::netadr_t> &answered,
-                              const game::net::netadr_t &master) {
-  const auto same_as = [](const game::net::netadr_t &a) {
-    return [&a](const game::net::netadr_t &b) {
-      return a.addr == b.addr && a.port == b.port;
-    };
-  };
-  if (std::ranges::none_of(answered, same_as(master))) {
+std::vector<game::net::netadr_t> get_shared_masters() {
+  std::vector<game::net::netadr_t> addresses = get_master_servers();
+  std::vector<game::net::netadr_t> shared{};
+  master_hosts.access([&](const std::vector<master_host> &hosts) {
+    for (const master_host &host : hosts) {
+      if (std::ranges::contains(LEGACY_DEFAULT_HOSTS, host.name)) {
+        shared.push_back(host.address);
+      }
+    }
+  });
+  std::erase_if(addresses, [&](const game::net::netadr_t &address) {
+    return !contains(shared, address);
+  });
+  return addresses;
+}
+
+std::vector<game::net::netadr_t> get_private_masters() {
+  std::vector<game::net::netadr_t> addresses = get_master_servers();
+  const std::vector<game::net::netadr_t> shared = get_shared_masters();
+  std::erase_if(addresses, [&](const game::net::netadr_t &address) {
+    return contains(shared, address);
+  });
+  return addresses;
+}
+
+bool all_answered(const std::vector<game::net::netadr_t> &asked,
+                  std::vector<game::net::netadr_t> &answered,
+                  const game::net::netadr_t &master) {
+  if (!contains(answered, master)) {
     answered.push_back(master);
   }
-  return std::ranges::all_of(get_master_servers(),
-                             [&](const game::net::netadr_t &m) {
-                               return std::ranges::any_of(answered, same_as(m));
-                             });
+  return std::ranges::all_of(asked, [&](const game::net::netadr_t &address) {
+    return contains(answered, address);
+  });
 }
 
 void request_servers(callback callback, progress_callback on_progress) {

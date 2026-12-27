@@ -66,7 +66,7 @@ table social_player(const game::XUID id, const std::string &name) {
   table player = table();
   player.set("steam_id", utils::string::va("%llu", id));
   player.set("name", name);
-  player.set("friend", entry.has_value());
+  player.set("friend", friends::is_friend(id));
   player.set("status", entry ? static_cast<int>(entry->state) : 0);
   player.set("server", entry ? entry->server_address : std::string());
   player.set("invited", friends::has_invited_us(id));
