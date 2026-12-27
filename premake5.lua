@@ -382,20 +382,26 @@ end
 
 -- Packs the data folder into one file that resource.rc builds into the exe, so
 -- the client never has to download it. Read by src/client/bundled_data.cpp
+-- Returns the packed data
 local function generate_bundled_data(wks)
   local root = path.join(_MAIN_SCRIPT_DIR, "data")
   local files = os.matchfiles(path.join(root, "**"))
   table.sort(files)
 
   os.mkdir(wks.location .. "/src")
-  local output = assert(io.open(wks.location .. "/src/bundled_data.bin", "wb"))
+  local packed = {}
   for _, file in ipairs(files) do
     local input = assert(io.open(file, "rb"))
     local content = input:read("*a")
     input:close()
-    output:write(string.pack("<s4s4", path.getrelative(root, file), content))
+    table.insert(packed, string.pack("<s4s4", path.getrelative(root, file), content))
   end
+
+  local data = table.concat(packed)
+  local output = assert(io.open(wks.location .. "/src/bundled_data.bin", "wb"))
+  output:write(data)
   output:close()
+  return data
 end
 
 newoption({
@@ -573,7 +579,7 @@ end
 defines({ "NOMINMAX" })
 
 generate_buildinfo(workspace())
-generate_bundled_data(workspace())
+local bundled_data = generate_bundled_data(workspace())
 
 if _OPTIONS["copy-to"] then
   local copy_recursively = "cp -r"
@@ -780,6 +786,11 @@ includedirs({
   "%{prj.location}/src",
 })
 resincludedirs({ path.join(client_proj.location, "src") })
+
+-- Ninja doesn't track the files resource.rc includes. A hash of the generated
+-- ones on its command line rebuilds the resources whenever they change.
+local version_header = assert(io.readfile(path.join(client_proj.location, "src/version.h")))
+resdefines({ "RESOURCE_INPUTS=" .. string.sha1(version_header .. bundled_data) })
 
 dependson({ "tlsdll" })
 
