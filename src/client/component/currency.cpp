@@ -11,7 +11,7 @@
 #include "command.hpp"
 #include "currency.hpp"
 #include "local_db.hpp"
-#include "loot.hpp"
+#include "party.hpp"
 #include "scheduler.hpp"
 #include "toast.hpp"
 
@@ -32,17 +32,11 @@ using namespace game::ddl;
 using namespace game::live::storage;
 using namespace game::loot;
 
-game::EngineDependentDvarMut points_per_minute, points_per_match_cap;
-game::EngineDependentDvarMut divinium_per_match, last_divinium_award;
+game::EngineDependentDvarMut last_divinium_award;
 game::EngineDependentDvarMut free_distills, paid_distills, free_distill_expiry;
-game::EngineDependentDvarMut loot_duplicates;
 utils::hook::detour currency_hook, spend_hook, increment_hook, consume_hook;
 utils::hook::detour inventory_update_hook, buy_crate_hook, purchase_hook,
     get_item_hook, burn_duplicates_hook;
-
-inline bool duplicates_allowed() {
-  return loot_duplicates && loot_duplicates.get_bool();
-}
 
 // Engine dvars without a symbol for every supported build, looked up once
 game::EngineDependentDvarMut engine_dvar(const char *name) {
@@ -485,7 +479,6 @@ bool buy_crate(ControllerIndex_t controller, int32_t crate, int32_t currency) {
       rare ? RARE_CRATE_ODDS : COMMON_CRATE_ODDS;
   std::vector<const loot_item *> rolled;
   uint32_t bonus = 0;
-  uint32_t duplicates = 0;
   const uint32_t now = static_cast<uint32_t>(std::time(nullptr));
   const bool bought = local_db::transaction([&] {
     const uint32_t keys = local_db::balance(CRYPTOKEYS_CURRENCY);
@@ -496,9 +489,7 @@ bool buy_crate(ControllerIndex_t controller, int32_t crate, int32_t currency) {
 
     std::array<std::vector<const loot_item *>, MP_RARITIES> candidates;
     for (const loot_item &item : pool) {
-      if (duplicates_allowed() || !item_count(item.id)) {
-        candidates[static_cast<size_t>(item.rarity)].push_back(&item);
-      }
+      candidates[static_cast<size_t>(item.rarity)].push_back(&item);
     }
     const auto roll = [&](LootRarityType min_rarity) -> const loot_item * {
       uint32_t total = 0;
@@ -535,15 +526,11 @@ bool buy_crate(ControllerIndex_t controller, int32_t crate, int32_t currency) {
         item = roll(LootRarityType::COMMON);
       }
       if (!item) {
-        // Everything is owned: show a duplicate instead of an empty slot.
         item = &pool[std::uniform_int_distribution<size_t>(0, pool.size() -
                                                                   1)(random)];
-        ++duplicates;
       }
       rolled.push_back(item);
-      const uint32_t quantity =
-          duplicates_allowed() ? item_count(item->id) + 1 : 1;
-      if (!local_db::set_item(item->id, quantity, 0, now)) {
+      if (!local_db::set_item(item->id, item_count(item->id) + 1, 0, now)) {
         return false;
       }
     }
@@ -575,14 +562,6 @@ bool buy_crate(ControllerIndex_t controller, int32_t crate, int32_t currency) {
   update_cryptokey_balances(controller);
   for (const loot_item *item : rolled) {
     mirror_duplicate(controller, item->id);
-  }
-  // The crate screen has no way to mark a duplicate
-  if (duplicates == CRATE_ITEMS) {
-    toast::reward("ALL DUPLICATES", "Collection complete",
-                  "uie_t7_blackmarket_promo_cryptokeys");
-  } else if (duplicates != 0u) {
-    toast::reward("COLLECTION COMPLETE", "Every item unlocked",
-                  "uie_t7_blackmarket_promo_cryptokeys");
   }
   return true;
 }
@@ -936,9 +915,6 @@ bool increment_from_lua(ControllerIndex_t controller, int32_t kind,
 
 void *consume_items(ControllerIndex_t controller, uint32_t *ids, int32_t count,
                     uint32_t *amounts) {
-  if (loot::unlockall_gobblegums() && ids && count == 1 && find_gum(ids[0])) {
-    return nullptr;
-  }
   if (!validate(controller) || !ids || !amounts || count < 1 || count > 4000) {
     return nullptr;
   }
@@ -963,8 +939,11 @@ void *consume_items(ControllerIndex_t controller, uint32_t *ids, int32_t count,
   const std::optional<DDLState> used =
       gum_stat(data, *found, "bgbconsumablesused");
   if (gained && used) {
+    // Servers that hand out unlimited gums can report more than the player owns
+    const uint32_t consumed = std::min(
+        amounts[0], accounting::remaining(data.get(*gained), data.get(*used)));
     const std::optional<uint32_t> next =
-        accounting::debit(data.get(*gained), data.get(*used), amounts[0]);
+        accounting::debit(data.get(*gained), data.get(*used), consumed);
     if (next) {
       data.set(*used, *next);
       if (data.commit()) {
@@ -1049,45 +1028,20 @@ void inventory_update(ControllerIndex_t controller) {
   restored[controller] = true;
 }
 
+// Shows a balance. Setting one is left to playing.
 void balance_command(const char *name, bool zombies) {
-  command::add(name, [zombies](const command::params &args) {
-    if (game::com::Com_IsInGame()) {
-      toast::error("Currency",
-                   "Return to the menu with local currency enabled.");
-      return;
-    }
-    const game::ControllerIndex_t controller =
-        game::com::Com_ControllerIndexes_GetPrimary();
-    stats data(controller, zombies);
-    const std::optional<DDLState> state =
-        player_stat(data, zombies ? "BGB_TOKENS_GAINED" : "CODPOINTS");
-    const std::optional<DDLState> used =
-        zombies ? player_stat(data, "BGB_TOKENS_USED") : state;
-    if (!state || !used) {
+  command::add(name, [zombies](const command::params &) {
+    const stats data(game::com::Com_ControllerIndexes_GetPrimary(), zombies);
+    const std::optional<DDLState> points = player_stat(data, "CODPOINTS");
+    const std::optional<uint32_t> balance =
+        zombies  ? vials(data)
+        : points ? std::optional(data.get(*points))
+                 : std::nullopt;
+    if (!balance) {
       toast::error("Currency", "Native stats are not ready.");
       return;
     }
-    if (args.size() == 1) {
-      const uint32_t value = zombies ? vials(data).value() : data.get(*state);
-      toast::info("Currency", utils::string::va("Balance: %u", value));
-      return;
-    }
-    const std::optional<uint32_t> amount =
-        accounting::parse_amount(args.get(1));
-    const std::optional<uint32_t> next =
-        amount ? accounting::credit(zombies ? data.get(*used) : 0, *amount)
-               : std::nullopt;
-    if (args.size() != 2 || !next) {
-      toast::error("Currency", "Expected an integer from 0 to 9999999.");
-      return;
-    }
-    data.set(*state, *next);
-    if (!data.commit()) {
-      toast::error("Currency", "Could not queue the native stats save.");
-      return;
-    }
-    LiveInventory_UpdatePlayerBalance(controller, zombies ? 3 : 0, *amount);
-    toast::success("Currency", utils::string::va("Balance set to %u", *amount));
+    toast::info("Currency", utils::string::va("Balance: %u", *balance));
   });
 }
 
@@ -1101,7 +1055,9 @@ void award_loot_xp() {
   const bool in_game =
       game::com::Com_IsInGame() && !game::com::Com_IsRunningUILevel();
   if (in_game) {
-    if (!started && mode == game::eModes::MULTIPLAYER) {
+    // Private matches never earned Cryptokeys
+    if (!started && mode == game::eModes::MULTIPLAYER &&
+        party::cl_connected_to_dedi.get_bool()) {
       started = now;
     }
     return;
@@ -1128,206 +1084,83 @@ void award_loot_xp() {
   }
 }
 
-void award_match_points() {
+// The game's own Zombies scripts hand out Liquid Divinium. This shows a drop as
+// it happens and saves the match's total for the after action report.
+void record_match_vials() {
   using clock = std::chrono::steady_clock;
   struct match {
     ControllerIndex_t controller;
     game::XUID xuid;
     StorageFileType file;
-    bool zombies;
-    clock::time_point started;
     uint32_t vials_at_start;
     uint32_t vials_seen;
-  };
-  struct match_reward {
-    match session;
-    uint32_t points;
-    uint32_t vials;
-    uint32_t vials_in_match;
-    bool points_saved;
-    bool vials_saved;
+    std::optional<clock::time_point> ended;
   };
   static std::optional<match> playing;
-  static std::optional<match_reward> pending;
-  const std::chrono::steady_clock::time_point now = clock::now();
   const game::ControllerIndex_t controller =
       game::com::Com_ControllerIndexes_GetPrimary();
   if (!validate(controller)) {
     playing.reset();
-    pending.reset();
     return;
   }
   const game::XUID xuid = game::live::user::LiveUser_GetXuid(controller);
-  const StorageFileType file = stats_type(false);
-  const auto same_user = [&](const match &entry) -> bool {
-    return entry.controller == controller && entry.xuid == xuid &&
-           entry.file == file;
-  };
-  const game::eModes mode = game::com::Com_SessionMode_GetMode();
-  const std::string_view map = game::get_mapname().value_or("");
-  const bool zombies = mode == game::eModes::ZOMBIES || map.starts_with("zm_");
+  const StorageFileType file = stats_type(true);
+  if (playing && (playing->controller != controller || playing->xuid != xuid ||
+                  playing->file != file)) {
+    playing.reset();
+  }
   const bool in_game =
       game::com::Com_IsInGame() && !game::com::Com_IsRunningUILevel();
-  const auto vials_gained = [controller]() -> uint32_t {
-    const stats data(controller, true);
-    const std::optional<DDLState> gained =
-        player_stat(data, "BGB_TOKENS_GAINED");
-    return gained ? data.get(*gained) : 0;
-  };
-  const auto match_reward_vials = [&](const match &session) -> uint32_t {
-    const int64_t seconds =
-        std::chrono::duration_cast<std::chrono::seconds>(now - session.started)
-            .count();
-    return session.zombies && seconds >= 300 ? divinium_per_match.get_uint()
-                                             : 0;
-  };
-  const auto vials_in_match = [](const match &session,
-                                 uint32_t gained) -> uint32_t {
-    return gained > session.vials_at_start ? gained - session.vials_at_start
-                                           : 0;
-  };
-  if (playing && !same_user(*playing)) {
-    playing.reset();
+  if (!playing && (!in_game || game::com::Com_SessionMode_GetMode() !=
+                                   game::eModes::ZOMBIES)) {
+    return;
   }
-  if (pending && !same_user(pending->session)) {
-    pending.reset();
+
+  stats data(controller, true);
+  const std::optional<DDLState> gained_stat =
+      player_stat(data, "BGB_TOKENS_GAINED");
+  const uint32_t gained = gained_stat ? data.get(*gained_stat) : 0;
+  if (in_game && (!playing || playing->ended)) {
+    if (gained_stat) {
+      playing = match{controller, xuid, file, gained, gained, std::nullopt};
+      last_divinium_award.set(0);
+    }
+    return;
   }
-  if (in_game && !playing &&
-      (mode == game::eModes::MULTIPLAYER || mode == game::eModes::ZOMBIES)) {
-    const uint32_t gained = vials_gained();
-    playing = match{controller, xuid, file, zombies, now, gained, gained};
-    last_divinium_award.set(0);
-  } else if (in_game && playing && zombies) {
-    playing->zombies = true;
-    const uint32_t gained = vials_gained();
+  const uint32_t earned =
+      gained > playing->vials_at_start ? gained - playing->vials_at_start : 0;
+  if (in_game) {
     if (gained > playing->vials_seen) {
       playing->vials_seen = gained;
-      const stats data(controller, true);
       notify_vials_earned(controller, vials(data).value_or(0));
+      last_divinium_award.set(earned);
     }
-    last_divinium_award.set(vials_in_match(*playing, gained) +
-                            match_reward_vials(*playing));
-  } else if (!in_game && playing) {
-    const int64_t seconds =
-        std::chrono::duration_cast<std::chrono::seconds>(now - playing->started)
-            .count();
-    const uint32_t earned_points = accounting::match_reward(
-        seconds, points_per_minute.get_uint(), points_per_match_cap.get_uint());
-    pending = match_reward{*playing,
-                           earned_points,
-                           match_reward_vials(*playing),
-                           vials_in_match(*playing, vials_gained()),
-                           earned_points == 0,
-                           !playing->zombies};
-    pending->session.started = now;
+    return;
+  }
+
+  if (!playing->ended) {
+    playing->ended = clock::now();
+  }
+  if (const std::optional<uint32_t> balance = vials(data)) {
+    if (const std::optional<DDLState> this_game =
+            player_stat(data, "BGB_TOKENS_GAINED_THIS_GAME")) {
+      data.set(*this_game, earned);
+    }
+    if (data.commit()) {
+      last_divinium_award.set(earned);
+      LiveInventory_UpdatePlayerBalance(controller, 3, *balance);
+      update_vials_balance(controller, *balance);
+      playing.reset();
+      return;
+    }
+  }
+  if (clock::now() - *playing->ended > 30s) {
     playing.reset();
-  }
-  if (!pending || in_game) {
-    return;
-  }
-
-  if (!pending->points_saved) {
-    stats data(controller, false);
-    const std::optional<DDLState> points = player_stat(data, "CODPOINTS");
-    if (points) {
-      const uint32_t before =
-          std::min(data.get(*points), accounting::max_balance);
-      pending->points =
-          std::min(pending->points, accounting::max_balance - before);
-      data.set(*points, before + pending->points);
-      if (!pending->points || data.commit()) {
-        pending->points_saved = true;
-        LiveInventory_UpdatePlayerBalance(controller, 0,
-                                          before + pending->points);
-      }
-    }
-  }
-
-  if (!pending->vials_saved) {
-    stats data(controller, true);
-    const std::optional<DDLState> gained =
-        player_stat(data, "BGB_TOKENS_GAINED");
-    const std::optional<uint32_t> balance = vials(data);
-    if (gained && balance) {
-      const uint32_t before = data.get(*gained);
-      const uint32_t limit =
-          std::min(accounting::max_balance, gained->member->rangeLimit);
-      pending->vials = std::min(pending->vials, limit - before);
-      data.set(*gained, before + pending->vials);
-      const uint32_t vials_this_game = pending->vials_in_match + pending->vials;
-      if (const std::optional<DDLState> this_game =
-              player_stat(data, "BGB_TOKENS_GAINED_THIS_GAME")) {
-        data.set(*this_game, vials_this_game);
-      }
-      if (data.commit()) {
-        pending->vials_saved = true;
-        last_divinium_award.set(vials_this_game);
-        LiveInventory_UpdatePlayerBalance(controller, 3,
-                                          *balance + pending->vials);
-        using namespace game::ui;
-        const uint16_t root = UI_Model_GetModelForController(controller);
-        const uint16_t tokens =
-            UI_Model_CreateModelFromPath(root, "MegaChewTokens");
-        UI_Model_SetInt(UI_Model_CreateModelFromPath(tokens, "remainingTokens"),
-                        *balance + pending->vials);
-      }
-    }
-  }
-
-  if (pending->points_saved && pending->vials_saved) {
-    std::string summary;
-    if (pending->points) {
-      summary = utils::string::va("+%u CoD Points", pending->points);
-    }
-    if (pending->vials) {
-      summary +=
-          summary.empty()
-              ? utils::string::va("+%u Liquid Divinium", pending->vials)
-              : utils::string::va(", +%u Liquid Divinium", pending->vials);
-    }
-    if (!summary.empty()) {
-      toast::reward("MATCH REWARDS", summary,
-                    pending->vials ? "t7_hud_zm_vial_256"
-                                   : "uie_t7_icon_codpoints");
-    }
-    pending.reset();
-    return;
-  }
-
-  if (now - pending->session.started > 30s) {
-    pending.reset();
     toast::error("Match Rewards",
                  "Native stats were unavailable; rewards were not saved.");
   }
 }
 } // namespace
-
-std::optional<uint32_t> add_cod_points(ControllerIndex_t controller,
-                                       uint32_t amount) {
-  if (!validate(controller) || !amount || game::com::Com_IsInGame()) {
-    return std::nullopt;
-  }
-
-  stats data(controller, false);
-  const std::optional<DDLState> points = player_stat(data, "CODPOINTS");
-  if (!points) {
-    return std::nullopt;
-  }
-
-  const uint32_t balance = std::min(data.get(*points), accounting::max_balance);
-  if (amount > accounting::max_balance - balance) {
-    return std::nullopt;
-  }
-
-  const uint32_t updated = balance + amount;
-  data.set(*points, updated);
-  if (!data.commit()) {
-    return std::nullopt;
-  }
-
-  LiveInventory_UpdatePlayerBalance(controller, 0, updated);
-  return updated;
-}
 
 bool set_store_price(uint32_t sku, uint32_t cost) {
   if (!sku || !cost) {
@@ -1545,8 +1378,6 @@ bool cook_recipe(ControllerIndex_t controller, uint32_t recipe,
     return false;
   }
 
-  const bool unlockall = loot::unlockall_gobblegums();
-
   stats data(controller, true);
   for (int32_t column = 3;; column += 2) {
     const char *reference =
@@ -1561,9 +1392,6 @@ bool cook_recipe(ControllerIndex_t controller, uint32_t recipe,
         count_text ? accounting::parse_amount(count_text) : std::nullopt;
     if (!ingredient || !count || !*count) {
       return false;
-    }
-    if (unlockall) {
-      continue;
     }
     const std::optional<DDLState> gained =
         gum_stat(data, *ingredient, "bgbconsumablesgained");
@@ -1614,35 +1442,15 @@ bool cook_recipe(ControllerIndex_t controller, uint32_t recipe,
   return true;
 }
 
-bool is_gum(uint32_t inventory_id) { return find_gum(inventory_id); }
-
 namespace {
-constexpr uint32_t UNLIMITED_GUMS = 999;
-
 std::optional<uint32_t> gum_quantity(ControllerIndex_t controller,
                                      uint32_t inventory_id) {
   const gum *item = find_gum(inventory_id);
   if (!item || !validate(controller)) {
     return std::nullopt;
   }
-  if (loot::unlockall_gobblegums()) {
-    return UNLIMITED_GUMS;
-  }
   const stats data(controller, true);
   return quantity(data, *item).value_or(0);
-}
-
-void refresh_gums() {
-  const ControllerIndex_t controller =
-      game::com::Com_LocalClient_GetControllerIndex(game::LOCAL_CLIENT_0);
-  if (!validate(controller) || !LiveInventory_IsValid(controller)) {
-    return;
-  }
-  for (const gum &item : gum_pool()) {
-    LiveInventory_UpdateItemQuantity(
-        controller, item.id, gum_quantity(controller, item.id).value_or(0), 0,
-        0, 0);
-  }
 }
 } // namespace
 
@@ -1735,6 +1543,52 @@ bool reset_black_market(ControllerIndex_t controller) {
   });
 }
 
+namespace {
+bool reset_zombies_inventory(ControllerIndex_t controller) {
+  stats data(controller, true);
+  const std::optional<DDLState> gained = player_stat(data, "BGB_TOKENS_GAINED");
+  const std::optional<DDLState> used = player_stat(data, "BGB_TOKENS_USED");
+  if (!gained || !used || !reset_gobblegums(controller)) {
+    return false;
+  }
+  data.set(*gained, 0);
+  data.set(*used, 0);
+  if (const std::optional<DDLState> owed = data.find({"vialsOwed"})) {
+    data.set(*owed, 0);
+  }
+  if (!data.commit()) {
+    return false;
+  }
+  free_distills.set(0);
+  paid_distills.set(0);
+  LiveInventory_UpdatePlayerBalance(controller, 3, 0);
+  return true;
+}
+
+bool reset_multiplayer_inventory(ControllerIndex_t controller) {
+  stats data(controller, false);
+  const std::optional<DDLState> points = player_stat(data, "CODPOINTS");
+  if (!points || !reset_black_market(controller)) {
+    return false;
+  }
+  data.set(*points, 0);
+  // Store items, bundles, Cryptokeys and Loot XP are all in the local database
+  if (!data.commit() || !local_db::clear()) {
+    return false;
+  }
+  LiveInventory_UpdatePlayerBalance(controller, 0, 0);
+  return update_cryptokey_balances(controller);
+}
+} // namespace
+
+bool reset_progress(ControllerIndex_t controller, bool zombies) {
+  if (!validate(controller) || game::com::Com_IsInGame()) {
+    return false;
+  }
+  return zombies ? reset_zombies_inventory(controller)
+                 : reset_multiplayer_inventory(controller);
+}
+
 std::vector<loot_drop> black_market_drops() {
   std::vector<loot_drop> drops;
   for (const loot_item &item : mp_loot_pool()) {
@@ -1747,100 +1601,12 @@ std::vector<loot_drop> black_market_drops() {
   return drops;
 }
 
-constexpr int32_t cod_points_currency =
-    static_cast<int32_t>(game::lua::InventoryCurrency::COD_POINTS);
-constexpr int32_t vials_currency =
-    static_cast<int32_t>(game::lua::InventoryCurrency::ZM_VIALS);
-
-std::optional<DDLState> balance_stat(const stats &data, int32_t kind) {
-  return player_stat(data, kind == vials_currency ? "BGB_TOKENS_GAINED"
-                                                  : "CODPOINTS");
-}
-
-uint32_t max_value(const DDLState &state) {
-  return std::min(accounting::max_balance, state.member->rangeLimit);
-}
-
-bool is_currency_maxed(ControllerIndex_t controller, int32_t kind) {
-  if (!validate(controller)) {
-    return false;
-  }
-  if (kind == CRYPTOKEYS_CURRENCY) {
-    return local_db::balance(kind) >= accounting::max_balance;
-  }
-  if (kind != cod_points_currency && kind != vials_currency) {
-    return false;
-  }
-  const stats data(controller, kind == vials_currency);
-  const std::optional<DDLState> balance = balance_stat(data, kind);
-  return balance && get_currency(controller, kind) >= max_value(*balance);
-}
-
-bool set_currency_maxed(ControllerIndex_t controller, int32_t kind,
-                        bool maxed) {
-  if (!validate(controller) || game::com::Com_IsInGame()) {
-    return false;
-  }
-  if (kind == CRYPTOKEYS_CURRENCY) {
-    if (!local_db::set_balance(kind, maxed ? accounting::max_balance : 0)) {
-      return false;
-    }
-    update_cryptokey_balances(controller);
-    return true;
-  }
-  if (kind != cod_points_currency && kind != vials_currency) {
-    return false;
-  }
-
-  stats data(controller, kind == vials_currency);
-  const std::optional<DDLState> balance = balance_stat(data, kind);
-  if (!balance) {
-    return false;
-  }
-  const uint32_t value = maxed ? max_value(*balance) : 0;
-  data.set(*balance, value);
-  if (kind == vials_currency) {
-    const std::optional<DDLState> used = player_stat(data, "BGB_TOKENS_USED");
-    const uint32_t distills = maxed ? accounting::max_balance : 0;
-    if (!used) {
-      return false;
-    }
-    data.set(*used, 0);
-    if (!free_distills.set(distills) || !paid_distills.set(distills) ||
-        (!maxed && !free_distill_expiry.set(0))) {
-      return false;
-    }
-  }
-  if (!data.commit()) {
-    return false;
-  }
-
-  LiveInventory_UpdatePlayerBalance(controller, kind, value);
-  return true;
-}
-
 struct component final : client_component {
   DEFINE_COMPONENT_NAME("currency");
 
   void post_unpack() override {
-    scheduler::once(
-        [] {
-          game::Dvar_SetModifiedCallback(
-              engine_dvar("cg_unlockall_gobblegums"),
-              [](game::EngineDependentDvarMut) { refresh_gums(); });
-        },
-        scheduler::pipeline::dvars_loaded);
     com::on_level_load(invalidate_gum_pool);
     com::on_level_unload(invalidate_gum_pool);
-    points_per_minute = game::register_dvar_int(
-        "cg_codpoints_per_minute", 15, 0, 10000, game::DvarFlags{.archive = 1},
-        "Local CoD Points per completed minute of Multiplayer or Zombies play");
-    points_per_match_cap = game::register_dvar_int(
-        "cg_currency_award_cap", 1800, 0, 100000, game::DvarFlags{.archive = 1},
-        "Maximum local CoD Points awarded per match");
-    divinium_per_match = game::register_dvar_int(
-        "cg_divinium_per_match", 3, 0, 100, game::DvarFlags{.archive = 1},
-        "Local Liquid Divinium awarded when a Zombies match ends");
     last_divinium_award = game::register_dvar_int(
         "cg_last_divinium_award", 0, 0, 100, game::DvarFlags{}, "");
     free_distills = game::register_dvar_int(
@@ -1849,10 +1615,6 @@ struct component final : client_component {
     paid_distills = game::register_dvar_int(
         "cg_paid_distills", 0, 0, accounting::max_balance,
         game::DvarFlags{.archive = 1}, "Saved paid Newton's Cookbook Distills");
-    loot_duplicates = game::register_dvar_bool(
-        "cg_loot_duplicates", true, game::DvarFlags{.archive = 1},
-        "Black Market supply drops can give items you already own, which can "
-        "be burned for Cryptokeys");
     free_distill_expiry = game::register_dvar_int(
         "cg_free_distill_expiry", 0, 0, std::numeric_limits<int32_t>::max(),
         game::DvarFlags{.archive = 1}, "Next free Distill claim time");
@@ -1885,25 +1647,12 @@ struct component final : client_component {
 
     balance_command("codpoints", false);
     balance_command("divinium", true);
-    command::add("cryptokeys", [](const command::params &args) {
-      if (args.size() == 1) {
-        toast::info("Black Market",
-                    utils::string::va("Cryptokeys: %u",
-                                      local_db::balance(CRYPTOKEYS_CURRENCY)));
-        return;
-      }
-      const std::optional<uint32_t> amount =
-          accounting::parse_amount(args.get(1));
-      if (args.size() != 2 || !amount ||
-          !local_db::set_balance(CRYPTOKEYS_CURRENCY, *amount)) {
-        toast::error("Black Market", "Expected an integer from 0 to 9999999.");
-        return;
-      }
-      update_cryptokey_balances(game::com::Com_ControllerIndexes_GetPrimary());
-      toast::success("Black Market",
-                     utils::string::va("Cryptokeys set to %u", *amount));
+    command::add("cryptokeys", [](const command::params &) {
+      toast::info("Black Market",
+                  utils::string::va("Cryptokeys: %u",
+                                    local_db::balance(CRYPTOKEYS_CURRENCY)));
     });
-    scheduler::loop(award_match_points, scheduler::pipeline::main, 1s);
+    scheduler::loop(record_match_vials, scheduler::pipeline::main, 1s);
     scheduler::loop(award_loot_xp, scheduler::pipeline::main, 1s);
   }
 };

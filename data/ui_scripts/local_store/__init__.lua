@@ -72,62 +72,13 @@ DataSources.GobbleGumDistills.getModel = function(controller)
 end
 
 local originalPurchaseProduct = PurchaseProduct
-local packAmounts = { 13000, 5000, 2400, 1100, 200 }
-
-local function modelText(element, controller, name)
-  local model = element:getModel(controller, name)
-  if not model then
-    return ""
-  end
-
-  return tostring(Engine.GetModelValue(model) or "")
-end
-
-local function getPackAmount(element, controller)
-  local text = table.concat({
-    modelText(element, controller, "productImage"),
-    modelText(element, controller, "previewImage"),
-    modelText(element, controller, "name"),
-    modelText(element, controller, "desc"),
-    modelText(element, controller, "skuID"),
-  }, " ")
-
-  for _, amount in ipairs(packAmounts) do
-    if string.find(text, tostring(amount), 1, true) then
-      return amount
-    end
-  end
-end
-
 PurchaseProduct = function(menu, element, controller)
   if CoD.perController[controller].selectedStoreCategory ~= "CODPOINTS" then
     return originalPurchaseProduct(menu, element, controller)
   end
 
-  local amount = getPackAmount(element, controller)
-  if not amount then
-    LuaUtils.UI_ShowErrorMessageDialog(controller, "Unable to identify this COD Points pack.")
-    return
-  end
-
-  if type(game.purchasecodpoints) ~= "function" then
-    return originalPurchaseProduct(menu, element, controller)
-  end
-
-  local balance = game.purchasecodpoints(controller, amount)
-  if balance < 0 then
-    LuaUtils.UI_ShowErrorMessageDialog(controller, "Local currency is disabled.")
-    return
-  end
-
-  local currencyModel = Engine.CreateModel(Engine.GetModelForController(controller), "CryptoKeyProgress")
-  Engine.SetModelValue(Engine.CreateModel(currencyModel, "codPoints"), balance)
-  CoD.OverlayUtility.ShowToast(
-    "BlackMarketEquipped",
-    Engine.Localize("MENU_PURCHASE_COMPLETE", amount .. " COD Points"),
-    nil,
-    "uie_t7_icon_codpoints"
-  )
+  -- These packs were sold for money, there is nobody to buy them from here
+  LuaUtils.UI_ShowErrorMessageDialog(controller, "COD Points were only sold for real money, so they aren't available.")
 end
 
 -- Outfits, contracts, camo packs and extra slots bought with COD Points: the

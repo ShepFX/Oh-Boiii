@@ -165,9 +165,6 @@ void PlayerCmd_IsHost_DelegateToFirstClient(scriptInstance_t inst,
 void Scr_StubFunc([[maybe_unused]] scriptInstance_t inst) {}
 
 void apply_bgb_hooks() {
-  // Workaround for "Out of X" gobblegum
-  game::scr::builtin::table::gscr::builtin_methods->GetBGBRemaining.actionFunc =
-      ScrCmd_Return<std::numeric_limits<uint8_t>::max()>;
   game::scr::builtin::table::gscr::builtin_functions
       ->__protected__SetBGBUnlocked.actionFunc = &Scr_StubFunc;
   game::scr::builtin::table::gscr::builtin_functions

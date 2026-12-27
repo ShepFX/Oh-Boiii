@@ -230,23 +230,6 @@ luaReturnCount_e ishost(lua_State *luaVM) {
   return call(luaVM, []() -> bool { return getinfo::is_host(); });
 }
 
-luaReturnCount_e purchasecodpoints(lua_State *luaVM) {
-  return call(luaVM,
-              [](const game::ControllerIndex_t controller,
-                 const uint32_t amount) -> int32_t {
-                constexpr std::array allowed_amounts{200, 1100, 2400, 5000,
-                                                     13000};
-                if (std::find(allowed_amounts.begin(), allowed_amounts.end(),
-                              amount) == allowed_amounts.end()) {
-                  return -1;
-                }
-
-                const std::optional<uint32_t> balance =
-                    currency::add_cod_points(controller, amount);
-                return balance ? static_cast<int>(*balance) : -1;
-              });
-}
-
 luaReturnCount_e setstoreprice(lua_State *luaVM) {
   return call(luaVM, [](const uint32_t sku, const uint32_t cost) -> bool {
     return currency::set_store_price(sku, cost);
@@ -314,6 +297,14 @@ luaReturnCount_e resetblackmarket(lua_State *luaVM) {
   });
 }
 
+luaReturnCount_e resetprogress(lua_State *luaVM) {
+  return call(
+      luaVM,
+      [](const game::ControllerIndex_t controller, const bool zombies) -> bool {
+        return currency::reset_progress(controller, zombies);
+      });
+}
+
 luaReturnCount_e getblackmarketdrops(lua_State *luaVM) {
   return call(luaVM, []() -> table {
     table drops = table();
@@ -327,49 +318,6 @@ luaReturnCount_e getblackmarketdrops(lua_State *luaVM) {
     }
     return drops;
   });
-}
-
-luaReturnCount_e iscurrencymaxed(lua_State *luaVM) {
-  return call(
-      luaVM,
-      [](const game::ControllerIndex_t controller, const int32_t kind) -> bool {
-        return currency::is_currency_maxed(controller, kind);
-      });
-}
-
-luaReturnCount_e setcurrencymaxed(lua_State *luaVM) {
-  return call(luaVM,
-              [](const game::ControllerIndex_t controller, const int32_t kind,
-                 const bool maxed) -> bool {
-                return currency::set_currency_maxed(controller, kind, maxed);
-              });
-}
-
-luaReturnCount_e savestats(lua_State *luaVM) {
-  return call(
-      luaVM,
-      [](const game::ControllerIndex_t controller, const int mode) -> bool {
-        if (controller < 0 || controller >= 2 || mode < 0 || mode > 2 ||
-            game::com::Com_IsInGame()) {
-          return false;
-        }
-
-        const bool online = game::com::Com_SessionMode_GetNetworkMode() ==
-                            game::eNetworkModes::ONLINE;
-        game::StorageFileType file;
-        if (mode == static_cast<int>(game::eModes::ZOMBIES)) {
-          file = online ? game::StorageFileType::ZM_STATS_ONLINE
-                        : game::StorageFileType::ZM_STATS_OFFLINE;
-        } else if (mode == static_cast<int>(game::eModes::MULTIPLAYER)) {
-          file = online ? game::StorageFileType::MP_STATS_ONLINE
-                        : game::StorageFileType::MP_STATS_OFFLINE;
-        } else {
-          file = online ? game::StorageFileType::CP_STATS_ONLINE
-                        : game::StorageFileType::CP_STATS_OFFLINE;
-        }
-        return game::live::storage::Storage_Write(
-            static_cast<game::ControllerIndex_t>(controller), file, 0);
-      });
 }
 
 luaReturnCount_e httpget(lua_State *luaVM) {
@@ -755,8 +703,6 @@ public:
         lua_state::luaL_LoggedReg<"game", "connectsocialfriend",
                                   connectsocialfriend>(),
         lua_state::luaL_LoggedReg<"game", "ishost", ishost>(),
-        lua_state::luaL_LoggedReg<"game", "purchasecodpoints",
-                                  purchasecodpoints>(),
         lua_state::luaL_LoggedReg<"game", "setstoreprice", setstoreprice>(),
         lua_state::luaL_LoggedReg<"game", "ismodrawfile", ismodrawfile>(),
         lua_state::luaL_LoggedReg<"game", "israwfile", israwfile>(),
@@ -772,12 +718,9 @@ public:
         lua_state::luaL_LoggedReg<"game", "resetgobblegums", resetgobblegums>(),
         lua_state::luaL_LoggedReg<"game", "resetblackmarket",
                                   resetblackmarket>(),
+        lua_state::luaL_LoggedReg<"game", "resetprogress", resetprogress>(),
         lua_state::luaL_LoggedReg<"game", "getblackmarketdrops",
                                   getblackmarketdrops>(),
-        lua_state::luaL_LoggedReg<"game", "iscurrencymaxed", iscurrencymaxed>(),
-        lua_state::luaL_LoggedReg<"game", "setcurrencymaxed",
-                                  setcurrencymaxed>(),
-        lua_state::luaL_LoggedReg<"game", "savestats", savestats>(),
         lua_state::luaL_LoggedReg<"game", "httpget",
                                   lua_state::unsafe_function<httpget>>(),
         lua_state::luaL_LoggedReg<"game", "httppost",
