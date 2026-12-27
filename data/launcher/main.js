@@ -483,9 +483,14 @@
 
   function saveWorkshopCache(items) {
     try {
+      // One by one, as Wine's browser turns everything after the tenth item of
+      // an array into null
+      var texts = [];
+      for (var i = 0; i < items.length; i++)
+        texts.push(JSON.stringify(items[i]));
       localStorage.setItem(
         workshopBrowseCacheKey,
-        JSON.stringify({ timestamp: Date.now(), items: items })
+        '{"timestamp":' + Date.now() + ',"items":[' + texts.join(",") + "]}"
       );
     } catch (e) {}
   }
@@ -495,7 +500,11 @@
       var cached = localStorage.getItem(workshopBrowseCacheKey);
       if (!cached) return null;
       var data = JSON.parse(cached);
-      return data.items || null;
+      if (!data.items) return null;
+      // Caches saved by older versions can have nulls in them
+      return data.items.filter(function (item) {
+        return item;
+      });
     } catch (e) {
       return null;
     }
