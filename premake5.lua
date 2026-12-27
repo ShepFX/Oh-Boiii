@@ -411,6 +411,29 @@ local function generate_bundled_data(wks)
   output:close()
 end
 
+-- Ninja and gmake only rebuild a resource script when the script itself changes,
+-- not when a file it includes does, so the exe would keep the old files. This
+-- goes on the compiler's command line, which makes them see a change.
+local function resource_hash(wks)
+  local contents = {}
+  for _, pattern in ipairs({
+    wks.location .. "/src/bundled_data.bin",
+    wks.location .. "/src/version.h",
+    path.join(_MAIN_SCRIPT_DIR, "src/client/resources/**"),
+    path.join(_MAIN_SCRIPT_DIR, "src/client/*.manifest"),
+    path.join(_MAIN_SCRIPT_DIR, "src/tlsdll/**"),
+  }) do
+    local files = os.matchfiles(pattern)
+    table.sort(files)
+    for _, file in ipairs(files) do
+      local input = assert(io.open(file, "rb"))
+      table.insert(contents, string.sha1(input:read("*a")))
+      input:close()
+    end
+  end
+  return string.sha1(table.concat(contents))
+end
+
 newoption({
   trigger = "copy-to",
   description = "Optional, copy the EXE to a custom folder after build, define the path here if wanted.",
@@ -587,6 +610,7 @@ defines({ "NOMINMAX" })
 
 generate_buildinfo(workspace())
 generate_bundled_data(workspace())
+local client_resource_hash = resource_hash(workspace())
 
 if _OPTIONS["copy-to"] then
   local copy_recursively = "cp -r"
@@ -795,6 +819,7 @@ includedirs({
   "%{prj.location}/src",
 })
 resincludedirs({ path.join(client_proj.location, "src") })
+resdefines({ "RESOURCE_HASH=" .. client_resource_hash })
 
 dependson({ "tlsdll" })
 

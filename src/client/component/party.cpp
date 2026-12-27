@@ -5,6 +5,8 @@
 
 #include "auth.hpp"
 #include "command.hpp"
+#include "downloads_ui.hpp"
+#include "error_help.hpp"
 #include "fastdl.hpp"
 #include "friends.hpp"
 #include "game/impl/ugc/ugc.hpp"
@@ -506,6 +508,67 @@ void fail_connect(const char *reason) {
   toast::show("Connect failed", reason, "t7_icon_connect_overlays");
 }
 
+const char *mode_name(const game::eModes mode) {
+  switch (mode) {
+  case game::eModes::ZOMBIES:
+    return "Zombies";
+  case game::eModes::MULTIPLAYER:
+    return "Multiplayer";
+  default:
+    return "Campaign";
+  }
+}
+
+// Waits for part of a mode switch. It takes a while, so the download panel
+// shows that the join is still going on, and lets the player stop it.
+void wait_for_switch(const game::eModes mode,
+                     const std::function<bool()> &is_done,
+                     const std::function<void()> &callback,
+                     const std::function<void()> &on_timeout) {
+  downloads_ui::download_state state;
+  state.active = true;
+  state.joining = true;
+  {
+    std::scoped_lock lock(hostname_mutex);
+    state.item_name = error_help::strip_colors(cached_server_hostname);
+  }
+  state.status_line = std::format("Switching to {}...", mode_name(mode));
+  const auto cancelled = std::make_shared<std::atomic<bool>>(false);
+  state.on_cancel = [cancelled] {
+    *cancelled = true;
+    downloads_ui::clear();
+  };
+  // A Workshop download in the background keeps the panel for itself
+  const bool show = !workshop::is_any_download_active();
+  if (show) {
+    downloads_ui::update(state);
+  }
+
+  const std::chrono::steady_clock::time_point deadline =
+      std::chrono::steady_clock::now() + 30s;
+  scheduler::schedule(
+      [=] {
+        if (*cancelled) {
+          printf("[ Connect ] Stopped by the player\n");
+          return scheduler::COND_END;
+        }
+        const bool done = is_done();
+        if (!done && std::chrono::steady_clock::now() < deadline) {
+          return scheduler::COND_CONTINUE;
+        }
+        if (show) {
+          downloads_ui::clear();
+        }
+        if (done) {
+          callback();
+        } else {
+          on_timeout();
+        }
+        return scheduler::COND_END;
+      },
+      scheduler::pipeline::main, 250ms);
+}
+
 void leave_mode(const game::eModes mode,
                 const std::function<void()> &callback) {
   if (!must_leave_mode(mode)) {
@@ -517,27 +580,26 @@ void leave_mode(const game::eModes mode,
   if (!game::com::Com_IsRunningUILevel()) {
     game::cbuf::Cbuf_AddText(game::LOCAL_CLIENT_0, "disconnect\n");
   }
-  const std::chrono::steady_clock::time_point deadline =
-      std::chrono::steady_clock::now() + 30s;
-  scheduler::schedule(
-      [=] {
+  wait_for_switch(
+      mode,
+      [mode] {
         if (!must_leave_mode(mode)) {
-          log_mode_state("Left");
-          callback();
-          return scheduler::COND_END;
-        }
-        if (std::chrono::steady_clock::now() >= deadline) {
-          log_mode_state("Could not leave");
-          fail_connect("Go back to the main menu and join again");
-          return scheduler::COND_END;
+          return true;
         }
         if (game::com::Com_IsRunningUILevel() &&
             !workshop::are_xzones_loading()) {
           call_lobby_vm("LeaveMode");
         }
-        return scheduler::COND_CONTINUE;
+        return false;
       },
-      scheduler::pipeline::main, 250ms);
+      [callback] {
+        log_mode_state("Left");
+        callback();
+      },
+      [] {
+        log_mode_state("Could not leave");
+        fail_connect("Go back to the main menu and join again");
+      });
 }
 
 // Calls back once the game has switched to the mode and loaded it, which can be
@@ -554,25 +616,15 @@ void with_mode(const game::eModes mode, const std::function<void()> &callback) {
            static_cast<int32_t>(mode));
     launch_mode(mode);
   }
-  const std::chrono::steady_clock::time_point deadline =
-      std::chrono::steady_clock::now() + 30s;
-  scheduler::schedule(
-      [=] {
-        if (is_mode_ready(mode)) {
-          callback();
-          return scheduler::COND_END;
-        }
-        if (std::chrono::steady_clock::now() < deadline) {
-          return scheduler::COND_CONTINUE;
-        }
+  wait_for_switch(
+      mode, [mode] { return is_mode_ready(mode); }, callback,
+      [mode] {
         fail_connect(!game::com::Com_SessionMode_IsMode(mode)
                          ? "Could not switch to the server's mode"
                      : !are_stats_ready()
                          ? "Your stats haven't loaded. Try again."
                          : "The game is still loading. Try again.");
-        return scheduler::COND_END;
-      },
-      scheduler::pipeline::main, 250ms);
+      });
 }
 
 // Friends in our party join the server on their own. Going back to the main
