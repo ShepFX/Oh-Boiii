@@ -53,6 +53,7 @@ local TABS = {
   { label = "MENU_FRIENDS_CAPS", width = 86 },
   { label = "MENU_LAN", width = 56 },
 }
+local ZOMBIES_TAB = 2
 local FAVORITES_TAB = 4
 local RECENT_TAB = 5
 local FRIENDS_TAB = 6
@@ -140,6 +141,16 @@ local function pingColor(ping)
 end
 local PING_COLORS = { GREEN, YELLOW, AMBER, RED, GREY }
 
+local function describeMode(server)
+  if not server.online then
+    return ""
+  elseif server.classicZombies then
+    -- Nearly every zombies server plays this mode, so the round says more
+    return server.round > 0 and "Round " .. server.round or "-"
+  end
+  return shorten((server.hardcore and "HC " or "") .. server.gametype, 19)
+end
+
 local function describePlayers(server)
   if not server.online then
     return ""
@@ -157,14 +168,14 @@ end, function(model, index)
     server = { address = "", name = "", description = "", map = "", gametype = "", mod = "", online = false }
   end
   local isFriend = status.tab == FRIENDS_TAB
-  local mode = (server.hardcore and "HC " or "") .. server.gametype
 
   setValue(model, "name", server.name)
   setValue(model, "map", isFriend and server.description or server.online and server.map or "Offline")
-  setValue(model, "gametype", server.online and shorten(mode, 19) or "")
+  setValue(model, "gametype", describeMode(server))
   setValue(model, "players", isFriend and "" or describePlayers(server))
   setValue(model, "ping", server.online and not isFriend and tostring(server.ping) or "")
   setValue(model, "pingColor", server.online and pingColor(server.ping) or #PING_COLORS)
+  setValue(model, "empty", server.online and not isFriend and server.players == 0 and 1 or 0)
   setValue(model, "customMap", server.online and not isFriend and server.customMap and 1 or 0)
   setValue(model, "favorite", server.favorite and 1 or 0)
   setValue(model, "locked", server.password and 1 or 0)
@@ -175,7 +186,7 @@ end, function(model, index)
   local where = {}
   if server.online and not isFriend then
     table.insert(where, server.map)
-    table.insert(where, mode)
+    table.insert(where, (server.hardcore and "HC " or "") .. server.gametype)
     if server.zombies and server.round > 0 then
       table.insert(where, "Round " .. server.round)
     end
@@ -207,10 +218,15 @@ local function filterText(filter)
   return value
 end
 
+local function canClearFilters()
+  return status.activeFilters > 0 or status.search ~= ""
+end
+
 defineRows("ServerBrowserFilterRows", function()
   return openFilter and #options or #FILTERS + 1
 end, function(model, index)
   local label, value, active
+  local clears = false
   if openFilter then
     local option = options[index]
     label = shorten(option.label, 32)
@@ -222,11 +238,13 @@ end, function(model, index)
     value = shorten(filterText(filter), 24) .. (filter.options and " >" or "")
     active = status[filter.key] ~= 0 and status[filter.key] ~= ""
   else
-    label, value, active = "RESET FILTERS", "", false
+    label, value, active = "CLEAR FILTERS", "", false
+    clears = canClearFilters()
   end
   setValue(model, "label", label)
   setValue(model, "value", value)
   setValue(model, "active", active and 1 or 0)
+  setValue(model, "clears", clears and 1 or 0)
 end)
 
 local function newImage(left, right, top, bottom, color, alpha)
@@ -380,6 +398,12 @@ local function addServerColumns(row, menu, controller)
     onValue(row, text, column.key, function(value)
       (text.textBox or text):setText(value)
     end)
+    if column.key ~= "ping" then
+      -- So the servers with someone on them stand out
+      onValue(row, text, "empty", function(empty)
+        text:setAlpha(empty == 1 and 0.5 or 1)
+      end)
+    end
     if column.key == "ping" then
       onValue(row, text, "pingColor", function(value)
         local color = PING_COLORS[value]
@@ -416,6 +440,10 @@ local function addFilterTexts(row)
   local value = addRowWidget(row, newText(110, PANEL_WIDTH - 10, 5, 18, TEXT_FONT, WHITE, "right"))
   onValue(row, label, "label", function(text)
     label:setText(text)
+  end)
+  onValue(row, label, "clears", function(clears)
+    local color = clears == 1 and ORANGE or GREY
+    label:setRGB(color[1], color[2], color[3])
   end)
   onValue(row, value, "value", function(text)
     value:setText(text)
@@ -537,7 +565,7 @@ local function addSearch(menu, controller)
     end
     local search = (event.input or ""):match("^%s*(.-)%s*$")
     game.setserversearch(search)
-    menu.update()
+    menu.update(true)
     return true
   end)
 end
@@ -548,12 +576,19 @@ local function addColumns(menu)
   for i, column in ipairs(COLUMNS) do
     local width = column.right - column.left
     local label = newText(0, width, 3, 16, LABEL_FONT, GREY, column.align)
+    -- Before the label, or after one on the right, so the label stays put
+    local arrowLeft = column.align == "right" and column.right + 1 or column.left - 12
+    local arrow = newImage(LIST_LEFT + arrowLeft, LIST_LEFT + arrowLeft + 9, 171, 175.5, ORANGE, 0)
+    arrow:setImage(RegisterImage("uie_img_t7_menu_arrow"))
     local hovered = false
     local function paint()
       local sorted = status.sort == i - 1
       local color = sorted and ORANGE or hovered and WHITE or GREY
       label:setRGB(color[1], color[2], color[3])
-      label:setText(column.label .. (sorted and (status.descending and " -" or " +") or ""))
+      label:setText(column.key == "gametype" and status.tab == ZOMBIES_TAB and "ROUND" or column.label)
+      arrow:setAlpha(sorted and 1 or 0)
+      -- The image points down
+      arrow:setZRot(status.descending and 0 or 180)
     end
     local button = newButton(LIST_LEFT + column.left, LIST_LEFT + column.right, 162, 184, function(value)
       hovered = value
@@ -564,6 +599,7 @@ local function addColumns(menu)
     end)
     button:addElement(label)
     menu:addElement(button)
+    menu:addElement(arrow)
     table.insert(labels, paint)
   end
   menu.paintColumns = function()
@@ -622,6 +658,12 @@ local function addFilters(menu, controller)
     menu.update(true)
   end
 
+  menu.clearFilters = function()
+    game.resetserverfilters()
+    game.setserversearch("")
+    menu.closeOptions()
+  end
+
   local lastUse = 0
   menu.useFilter = function(element)
     local now = Engine.milliseconds()
@@ -641,7 +683,8 @@ local function addFilters(menu, controller)
 
     local filter = FILTERS[index]
     if not filter then
-      game.resetserverfilters()
+      menu.clearFilters()
+      return
     elseif filter.options then
       options = game.getserveroptions(filter.key)
       filter.known = options
@@ -752,6 +795,13 @@ local function addButtons(menu, controller)
   -- Takes the favorite prompt away again while the filters have focus
   add(menu.Filters, "LUI_KEY_XBY_PSTRIANGLE", "F", "", function() end)
   add(menu, "LUI_KEY_START", "S", "Search", menu.openSearch)
+  add(menu, "LUI_KEY_BACK", "C", function()
+    return canClearFilters() and "Clear Filters" or ""
+  end, function()
+    if canClearFilters() then
+      menu.clearFilters()
+    end
+  end)
   add(menu, "LUI_KEY_LB", nil, "", function()
     menu.openTab((status.tab - 1) % #TABS)
   end)
@@ -768,7 +818,7 @@ local function addButtons(menu, controller)
   updatePromptsOnFocus(menu, controller, menu.Filters)
 end
 
-local function addUpdates(menu)
+local function addUpdates(menu, controller)
   local shownRevision = nil
 
   -- Draws what changed since the last time
@@ -781,6 +831,7 @@ local function addUpdates(menu)
       menu.Servers:updateDataSource(false, false)
       menu.showDetails()
       menu.updateFavoritePrompt()
+      CoD.Menu.UpdateButtonShownState(menu, menu, controller, Enum.LUIButton.LUI_KEY_BACK)
     end
     if filtersChanged then
       menu.Filters:updateDataSource(false, false)
@@ -825,7 +876,7 @@ LUI.createMenu[MENU] = function(controller)
   background:setLeftRight(true, true, 0, 0)
   background:setTopBottom(true, true, 0, 0)
   background:setRGB(0.04, 0.04, 0.05)
-  background:setAlpha(0.97)
+  background:setAlpha(1)
   menu:addElement(background)
 
   local frame = CoD.GenericMenuFrame.new(menu, controller)
@@ -842,7 +893,7 @@ LUI.createMenu[MENU] = function(controller)
   addServers(menu, controller)
   addFilters(menu, controller)
   addDetails(menu, controller)
-  addUpdates(menu)
+  addUpdates(menu, controller)
   addButtons(menu, controller)
 
   menu.Servers.navigation = { right = menu.Filters }
