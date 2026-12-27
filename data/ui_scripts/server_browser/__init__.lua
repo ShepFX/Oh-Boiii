@@ -19,6 +19,7 @@ local ORANGE = { 1, 0.45, 0 }
 local WHITE = { 1, 1, 1 }
 local GREY = { 0.67, 0.67, 0.67 }
 local DARK = { 0.12, 0.12, 0.12 }
+local BLUE = { 0.45, 0.78, 1 }
 local GREEN = { 0.37, 0.88, 0.37 }
 local YELLOW = { 1, 0.85, 0.2 }
 local AMBER = { 1, 0.54, 0.12 }
@@ -59,7 +60,7 @@ local LAN_TAB = 7
 
 -- In the order of the client's columns, which count from zero
 local COLUMNS = {
-  { label = "SERVER", key = "name", left = 32, right = 412, scrolling = true },
+  { label = "SERVER", key = "name", left = 36, right = 400, scrolling = true },
   { label = "MAP", key = "map", left = 422, right = 560, scrolling = true },
   { label = "MODE", key = "gametype", left = 568, right = 686 },
   { label = "PLAYERS", key = "players", left = 692, right = 770 },
@@ -164,6 +165,7 @@ end, function(model, index)
   setValue(model, "players", isFriend and "" or describePlayers(server))
   setValue(model, "ping", server.online and not isFriend and tostring(server.ping) or "")
   setValue(model, "pingColor", server.online and pingColor(server.ping) or #PING_COLORS)
+  setValue(model, "customMap", server.online and not isFriend and server.customMap and 1 or 0)
   setValue(model, "favorite", server.favorite and 1 or 0)
   setValue(model, "locked", server.password and 1 or 0)
   -- These are what joining a server goes by
@@ -343,13 +345,25 @@ local function newRow(class, menu, controller, width, height, addContents)
   return row
 end
 
+-- Three blocks with a fourth added on, in front of maps that aren't the game's
+local function addCustomMapIcon(row, left, top)
+  for _, at in ipairs({ { 0, 1.5 }, { 0, 7 }, { 5.5, 7 }, { 7, 0 } }) do
+    local x, y = left + at[1], top + at[2]
+    local block = addRowWidget(row, newImage(x, x + 5, y, y + 5, BLUE, 0))
+    onValue(row, block, "customMap", function(custom)
+      block:setAlpha(custom)
+    end)
+  end
+end
+
 local function addServerColumns(row, menu, controller)
-  local favorite = addRowWidget(row, newImage(0, 4, 0, 22, ORANGE, 0))
+  local favorite = addRowWidget(row, newImage(2, 18, 3, 19, WHITE, 0))
+  favorite:setImage(RegisterImage("uie_t7_arena_star_petit_yellow"))
   onValue(row, favorite, "favorite", function(value)
     favorite:setAlpha(value)
   end)
 
-  local lock = addRowWidget(row, newImage(8, 28, 1, 21, WHITE, 0))
+  local lock = addRowWidget(row, newImage(18, 34, 3, 19, WHITE, 0))
   lock:setImage(RegisterImage("uie_t7_icon_serverbrowser_protected"))
   onValue(row, lock, "locked", function(value)
     lock:setAlpha(value)
@@ -370,6 +384,12 @@ local function addServerColumns(row, menu, controller)
       onValue(row, text, "pingColor", function(value)
         local color = PING_COLORS[value]
         text:setRGB(color[1], color[2], color[3])
+      end)
+    elseif column.key == "map" then
+      addCustomMapIcon(row, column.left - 16, 5)
+      onValue(row, text, "customMap", function(custom)
+        local color = custom == 1 and BLUE or WHITE
+        text.textBox:setRGB(color[1], color[2], color[3])
       end)
     end
   end
@@ -450,7 +470,7 @@ local function emptyMessage()
   elseif status.failed then
     return "Couldn't reach the server list. Press refresh to try again."
   elseif status.tab == FAVORITES_TAB then
-    return "You have no favorites yet. Pick a server and press favorite to add it."
+    return "You have no favorites yet. Pick a server and press Add Favorite to list it here."
   elseif status.tab == RECENT_TAB then
     return "Servers you join are listed here."
   elseif status.tab == FRIENDS_TAB then
@@ -656,6 +676,7 @@ local function addServers(menu, controller)
     -- Once someone is past the first server, rows mustn't move away from them
     game.holdserverorder((readValue(element, "index") or 1) > 1)
     menu.showDetails()
+    menu.updateFavoritePrompt()
     return true
   end)
 
@@ -676,20 +697,33 @@ local function updatePromptsOnFocus(menu, controller, list)
     elseif element.super.gainFocus then
       result = element.super:gainFocus(event)
     end
+    menu.focusedList = element
     CoD.Menu.UpdateButtonShownState(element, menu, controller, Enum.LUIButton.LUI_KEY_XBA_PSCROSS)
     CoD.Menu.UpdateButtonShownState(element, menu, controller, Enum.LUIButton.LUI_KEY_XBY_PSTRIANGLE)
     return result
   end)
 end
 
+-- What the favorite button does to the picked server
+local function favoriteLabel(menu)
+  local address = readValue(menu.selected, "connectAddr")
+  -- Friends are listed by who they are, not by a server's address
+  if status.shown == 0 or status.tab == FRIENDS_TAB or not address or address == "" then
+    return ""
+  end
+  return readValue(menu.selected, "favorite") == 1 and "Remove Favorite" or "Add Favorite"
+end
+
 local function addButtons(menu, controller)
+  -- A label can be a function, for one that changes
   local function add(element, button, key, label, action)
     menu:AddButtonCallbackFunction(element, controller, Enum.LUIButton[button], key, function(focused)
       action(focused)
       return true
     end, function(_, currentMenu)
-      CoD.Menu.SetButtonLabel(currentMenu, Enum.LUIButton[button], label)
-      return label ~= ""
+      local text = type(label) == "function" and label() or label
+      CoD.Menu.SetButtonLabel(currentMenu, Enum.LUIButton[button], text)
+      return text ~= ""
     end, false)
   end
 
@@ -706,7 +740,9 @@ local function addButtons(menu, controller)
     game.refreshservers(true)
     menu.update()
   end)
-  add(menu.Servers, "LUI_KEY_XBY_PSTRIANGLE", "F", "Favorite", function(element)
+  add(menu.Servers, "LUI_KEY_XBY_PSTRIANGLE", "F", function()
+    return favoriteLabel(menu)
+  end, function(element)
     local address = readValue(element, "connectAddr")
     if address and address ~= "" then
       game.togglefavoriteserver(address)
@@ -723,6 +759,11 @@ local function addButtons(menu, controller)
     menu.openTab((status.tab + 1) % #TABS)
   end)
 
+  menu.updateFavoritePrompt = function()
+    if menu.focusedList == menu.Servers then
+      CoD.Menu.UpdateButtonShownState(menu.Servers, menu, controller, Enum.LUIButton.LUI_KEY_XBY_PSTRIANGLE)
+    end
+  end
   updatePromptsOnFocus(menu, controller, menu.Servers)
   updatePromptsOnFocus(menu, controller, menu.Filters)
 end
@@ -739,6 +780,7 @@ local function addUpdates(menu)
       shownRevision = status.revision
       menu.Servers:updateDataSource(false, false)
       menu.showDetails()
+      menu.updateFavoritePrompt()
     end
     if filtersChanged then
       menu.Filters:updateDataSource(false, false)

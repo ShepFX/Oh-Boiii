@@ -672,6 +672,7 @@ luaReturnCount_e getserverrow(lua_State *luaVM) {
     t.set("hardcore", server.hardcore);
     t.set("dedicated", server.dedicated);
     t.set("favorite", row->favorite);
+    t.set("customMap", row->custom_map);
     return t;
   });
 }
