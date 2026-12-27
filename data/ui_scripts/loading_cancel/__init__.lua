@@ -21,7 +21,7 @@ local TEXT_RIGHT = 284
 
 local FOCUS_TWEEN_MS = 50
 
-local VIDEO_POLL_MS = 100
+local POLL_MS = 100
 
 local MAX_SCANNED_ELEMENTS = 200
 local MAX_SCAN_DEPTH = 2
@@ -288,6 +288,15 @@ local function addCancelButton(menu, controller)
   menu:addElement(button)
   menu.cancelButton = button
 
+  -- The game waits for the map's video before it starts the match, so don't wait
+  -- for the match once everything is loaded
+  menu:addElement(LUI.UITimer.newElementTimer(POLL_MS, false, function()
+    if __boiiiLoadingCancelPending ~= nil and game.leaveloading() then
+      __boiiiLoadingCancelPending = nil
+      setUiActive(controller, false)
+    end
+  end))
+
   LUI.OverrideFunction_CallOriginalSecond(menu, "close", function(element)
     element.cancelButton:close()
     setUiActive(controller, false)
@@ -312,7 +321,7 @@ local function addPictureAfterVideo(menu)
 
   local videoSeen = false
   local picture = nil
-  menu.afterVideoTimer = LUI.UITimer.newElementTimer(VIDEO_POLL_MS, false, function()
+  menu.afterVideoTimer = LUI.UITimer.newElementTimer(POLL_MS, false, function()
     if game.ismatchactive() then
       videoSeen = false
       if picture then

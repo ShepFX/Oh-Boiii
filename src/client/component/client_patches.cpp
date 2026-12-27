@@ -6,6 +6,7 @@
 #include <loader/component_loader.hpp>
 #include <optional>
 
+#include "client_patches.hpp"
 #include "command.hpp"
 #include "party.hpp"
 #include "scheduler.hpp"
@@ -69,13 +70,17 @@ void watch_intro() {
       scheduler::pipeline::main);
 }
 
+void stop_intro() {
+  intro_started.reset();
+  printf("[ Connect ] Stopping the map's video\n");
+  game::cinematic::Cinematic_StopPlayback(0, true);
+}
+
 void stop_intro_when_loaded() {
   if (intro_started &&
       std::chrono::steady_clock::now() - *intro_started > MIN_INTRO_TIME &&
       game::sys::Sys_IsDatabaseReady()) {
-    intro_started.reset();
-    printf("[ Connect ] Stopping the map's video\n");
-    game::cinematic::Cinematic_StopPlayback(0, true);
+    stop_intro();
   }
 }
 
@@ -608,6 +613,27 @@ inline void disable_dw_userfile_writes() {
 }
 
 } // namespace
+
+bool leave_loading() {
+  // By these stages the map's own files have been loaded. Leaving while files
+  // are still loading isn't safe
+  const game::connstate_t state =
+      game::cg::clientUIActives->actives[0].connectionState;
+  if ((state != game::connstate_t::LOADING &&
+       state != game::connstate_t::PRIMED) ||
+      !game::sys::Sys_IsDatabaseReady()) {
+    return false;
+  }
+  scheduler::once(
+      [] {
+        if (intro_started) {
+          stop_intro();
+        }
+        game::cbuf::Cbuf_AddText(game::LOCAL_CLIENT_0, "disconnect\n");
+      },
+      scheduler::pipeline::main);
+  return true;
+}
 
 class component final : public client_component {
   DEFINE_COMPONENT_NAME("client_patches");

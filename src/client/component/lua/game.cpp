@@ -3,6 +3,7 @@
 #include <game/ui_scripting/execution.hpp>
 #include <game/utils.hpp>
 
+#include <component/client_patches.hpp>
 #include <component/currency.hpp>
 #include <component/discord.hpp>
 #include <component/downloads_ui.hpp>
@@ -236,6 +237,10 @@ luaReturnCount_e ismatchactive(lua_State *luaVM) {
     return game::cg::clientUIActives->actives[0].connectionState ==
            game::connstate_t::ACTIVE;
   });
+}
+
+luaReturnCount_e leaveloading(lua_State *luaVM) {
+  return call(luaVM, []() -> bool { return client_patches::leave_loading(); });
 }
 
 luaReturnCount_e setstoreprice(lua_State *luaVM) {
@@ -856,6 +861,7 @@ public:
                                   connectsocialfriend>(),
         lua_state::luaL_LoggedReg<"game", "ishost", ishost>(),
         lua_state::luaL_LoggedReg<"game", "ismatchactive", ismatchactive>(),
+        lua_state::luaL_LoggedReg<"game", "leaveloading", leaveloading>(),
         lua_state::luaL_LoggedReg<"game", "setstoreprice", setstoreprice>(),
         lua_state::luaL_LoggedReg<"game", "ismodrawfile", ismodrawfile>(),
         lua_state::luaL_LoggedReg<"game", "israwfile", israwfile>(),
