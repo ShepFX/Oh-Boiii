@@ -716,6 +716,8 @@ luaReturnCount_e getserverrow(lua_State *luaVM) {
     t.set("dedicated", server.dedicated);
     t.set("favorite", row->favorite);
     t.set("customMap", row->custom_map);
+    t.set("mapId", server.map);
+    t.set("pictureId", server.picture_id);
     return t;
   });
 }

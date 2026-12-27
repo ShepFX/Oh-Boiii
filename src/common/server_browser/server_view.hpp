@@ -31,6 +31,8 @@ struct server {
   bool password{};
   bool hardcore{};
   bool dedicated{};
+  // What a custom map's picture goes by: its Workshop ID, or else its folder
+  std::string picture_id;
 };
 
 // The names players know maps and game modes by, by their internal names
