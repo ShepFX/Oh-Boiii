@@ -10,8 +10,77 @@ DataSources.OptionPCGraphicsCard = DataSourceHelpers.ListSetup("PC.OptionPCGraph
   }
 end, true)
 
+-- The render resolution, in percent, that goes with each FSR mode. The client
+-- has the same list in fsr.cpp.
+local FSR_RENDER_RESOLUTION = { [0] = 100, 77, 67, 59, 50 }
+
+DataSources.OptionPCGraphicsFsr = DataSourceHelpers.ListSetup("PC.OptionPCGraphicsFsr", function()
+  return {
+    { models = { value = 0, valueDisplay = "MENU_DISABLED" } },
+    { models = { value = 1, valueDisplay = "Ultra Quality (77%)" } },
+    { models = { value = 2, valueDisplay = "Quality (67%)" } },
+    { models = { value = 3, valueDisplay = "Balanced (59%)" } },
+    { models = { value = 4, valueDisplay = "Performance (50%)" } },
+  }
+end, true)
+
+DataSources.OptionPCGraphicsFsrSharpness = DataSourceHelpers.ListSetup("PC.OptionPCGraphicsFsrSharpness", function()
+  return {
+    { models = { value = 0, valueDisplay = "Low" } },
+    { models = { value = 1, valueDisplay = "Medium" } },
+    { models = { value = 2, valueDisplay = "High" } },
+  }
+end, true)
+
+-- The game's own list goes up in steps of 10, so the resolution FSR picked has
+-- to be added or the option would show nothing
+DataSources.OptionPCGraphicsRenderResolution = DataSourceHelpers.ListSetup(
+  "PC.OptionPCGraphicsRenderResolution",
+  function()
+    local width, height = string.match(Engine.GetHardwareProfileValueAsString("r_mode"), "(%d+)x(%d+)")
+    local current = tonumber(Engine.GetHardwareProfileValueAsString("r_sceneResolutionMultiplier"))
+    local percentages = {}
+    local listed = false
+    for percent = 50, Engine.GetMaxSceneResolutionMultiplier(width, height), 10 do
+      listed = listed or percent == current
+      table.insert(percentages, percent)
+    end
+    if current and not listed then
+      table.insert(percentages, current)
+      table.sort(percentages)
+    end
+
+    local options = {}
+    for _, percent in ipairs(percentages) do
+      table.insert(options, {
+        models = {
+          value = percent,
+          valueDisplay = string.format("%d%% - %dx%d", percent, percent * width / 100, percent * height / 100),
+        },
+      })
+    end
+    return options
+  end,
+  true
+)
+
 local pendingGpuPreference = nil
-local pendingLod = {}
+local pendingDvars = {}
+
+local function getDvarOption(dvar)
+  return pendingDvars[dvar] or Engine.DvarInt(nil, dvar)
+end
+
+-- FSR only runs at its own render resolution, so it counts as off when that was
+-- changed elsewhere, for example by resetting the settings
+local function getFsrMode()
+  local mode = getDvarOption("boiii_fsr")
+  local resolution = tonumber(Engine.GetHardwareProfileValueAsString("r_sceneResolutionMultiplier"))
+  if mode ~= 0 and resolution ~= FSR_RENDER_RESOLUTION[mode] then
+    return 0
+  end
+  return mode
+end
 
 local applyGraphicsOptions = ApplyPCGraphicsOptions
 ApplyPCGraphicsOptions = function(...)
@@ -21,20 +90,28 @@ ApplyPCGraphicsOptions = function(...)
     pendingGpuPreference = nil
     game.setgpupreference(preference)
   end
-  for dvar, value in pairs(pendingLod) do
+  for dvar, value in pairs(pendingDvars) do
     Engine.SetDvar(dvar, value)
   end
-  pendingLod = {}
+  pendingDvars = {}
 end
 
 local revertGraphicsOptions = CoD.PCUtil.RevertUnsavedGraphicsOptions
 CoD.PCUtil.RevertUnsavedGraphicsOptions = function(...)
   pendingGpuPreference = nil
-  pendingLod = {}
+  pendingDvars = {}
   return revertGraphicsOptions(...)
 end
 
 DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphicsVideo", function(controller)
+  -- boiii_fsr set without its render resolution does nothing, and would switch FSR
+  -- on by surprise once that resolution is picked
+  if pendingDvars["boiii_fsr"] == nil and Engine.DvarInt(nil, "boiii_fsr") ~= 0 and getFsrMode() == 0 then
+    Engine.SetDvar("boiii_fsr", 0)
+  end
+
+  -- The game's menu shows 14 rows and gives a script error when a dropdown opens
+  -- in a longer list, so there's no room left here
   local videoSettings = {}
   table.insert(videoSettings, {
     models = {
@@ -107,10 +184,49 @@ DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphics
       label = "PLATFORM_SCENE_RESOLUTION_RATIO",
       description = "PLATFORM_SCENE_RESOLUTION_RATIO_DESC",
       profileVarName = "r_sceneResolutionMultiplier",
-      datasource = "OptionPCGraphicsSceneResolution",
+      datasource = "OptionPCGraphicsRenderResolution",
+      widgetType = "dropdown",
+      disabledFunction = function()
+        return getFsrMode() ~= 0
+      end,
+    },
+    properties = CoD.PCUtil.DependantDropdownProperties,
+  })
+  table.insert(videoSettings, {
+    models = {
+      label = "FSR Upscaling",
+      description = "Draws the 3D picture smaller for more FPS, then sharpens it back up to your screen with AMD FSR 1. Menus and the HUD stay at full resolution. Works on any graphics card and sets Render Resolution for you.",
+      profileVarName = "boiii_fsr",
+      profileType = "function",
+      getFunction = getFsrMode,
+      setFunction = function(_, value)
+        pendingDvars["boiii_fsr"] = value
+        Engine.SetHardwareProfileValue("r_sceneResolutionMultiplier", FSR_RENDER_RESOLUTION[value])
+      end,
+      datasource = "OptionPCGraphicsFsr",
       widgetType = "dropdown",
     },
     properties = CoD.PCUtil.DependantDropdownProperties,
+  })
+  table.insert(videoSettings, {
+    models = {
+      label = "FSR Sharpness",
+      description = "How much FSR sharpens the picture. Lower it if edges shimmer or look harsh.",
+      profileVarName = "boiii_fsrSharpness",
+      profileType = "function",
+      getFunction = function()
+        return getDvarOption("boiii_fsrSharpness")
+      end,
+      setFunction = function(_, value)
+        pendingDvars["boiii_fsrSharpness"] = value
+      end,
+      datasource = "OptionPCGraphicsFsrSharpness",
+      widgetType = "dropdown",
+      disabledFunction = function()
+        return getFsrMode() == 0
+      end,
+    },
+    properties = CoD.PCUtil.OptionsGenericDropdownProperties,
   })
   table.insert(videoSettings, {
     models = {
@@ -145,12 +261,6 @@ DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphics
       widgetType = "slider",
     },
     properties = CoD.PCUtil.OptionsGenericSliderProperties,
-  })
-  table.insert(videoSettings, {
-    models = {
-      widgetType = "spacer",
-      height = 32,
-    },
   })
   table.insert(videoSettings, {
     models = {
@@ -220,10 +330,10 @@ DataSources.OptionGraphicsDetail = DataSourceHelpers.ListSetup("PC.OptionGraphic
         profileVarName = setting.dvar,
         profileType = "function",
         getFunction = function()
-          return pendingLod[setting.dvar] or Engine.DvarInt(nil, setting.dvar)
+          return getDvarOption(setting.dvar)
         end,
         setFunction = function(_, value)
-          pendingLod[setting.dvar] = value
+          pendingDvars[setting.dvar] = value
         end,
         datasource = datasource,
         widgetType = "dropdown",
