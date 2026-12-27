@@ -1,11 +1,14 @@
 # Oh-Boiii
 
 A client and dedicated server for Call of Duty: Black Ops III. Join a server and
-its custom map and mod download by themselves, straight from that server.
+its custom map and mod download by themselves.
 
 - **Seamless downloads:** nothing to look up or install before you join, see
   [FastDL](docs/fastdl.md)
-- **Server browser** with search, sorting, filters and a LAN tab
+- **Server browser** with search, sorting, filters, favorites, map pictures and
+  a LAN tab
+- **Original progression:** you earn levels, unlocks and GobbleGums by playing,
+  as in the original game
 - **Multiplayer and zombies**, with custom maps and mods
 - **Workshop downloads** from inside the client
 - **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
@@ -39,6 +42,10 @@ You need 64-bit Windows 10 or 11 and
    that's usually
    `C:/Program Files (x86)/Steam/steamapps/common/Call of Duty Black Ops III`.
 3. Run `oh-boiii.exe`.
+4. Type a player name in the launcher, then press **Play**.
+
+If a **Patch Installer** window stays on "Preparing download...", close it and
+run `oh-boiii.exe` as administrator once.
 
 If your `BlackOps3.exe` is a version the client doesn't work with, it tells you
 when it starts.
@@ -68,9 +75,18 @@ connect 203.0.113.10:27017
 ```
 
 If the server uses a map or mod you don't have, it downloads and you join when
-it's done. This needs a server that runs Oh-Boiii. On other servers, you're
-asked whether to get it from the Steam Workshop. [FastDL](docs/fastdl.md) says
-where the files go and how to turn this off.
+it's done. A small panel shows the progress, and you can cancel there. If you
+join again later, the download continues where it stopped.
+
+Servers that run Oh-Boiii send the files themselves. For other servers, they
+come from the Steam Workshop, as long as the server says which item it uses.
+You're only asked first if a mod has DLLs, as those can do anything on your PC.
+[FastDL](docs/fastdl.md) says where the files go and how to turn this off.
+
+You can join a Multiplayer server from the Zombies menu. The game goes through
+the main menu to switch, which can take up to 30 seconds. Joining a Zombies
+server from the Multiplayer menu isn't fully tested yet. If the screen stays
+black, open the Zombies menu first and join from there.
 
 ## Mods and custom maps
 
@@ -109,6 +125,10 @@ Only use that with mods you trust.
    ```bash
    oh-boiii.exe -dedicated
    ```
+
+If you also play on a PC in the same home network, add `+set net_port 27018` to
+the **game's** launch options, not the server's. Otherwise the public lists can
+get the wrong port for your server, and players can't join it.
 
 Players on your own network connect to the PC's local address, which `ipconfig`
 shows. If you can't forward a port, you and your friends can use a VPN such as
@@ -253,10 +273,10 @@ git submodule update --init
 build.bat
 ```
 
-The result is `build/bin/x64/Release/oh-boiii.exe`. GitHub Actions also builds
-every push. Those builds are on the
-[Actions page](https://github.com/ShepFX/Oh-Boiii/actions), in the `client`
-artifact.
+The result is `build/bin/x64/Release/oh-boiii.exe`.
+
+The newest work is on the `own-client` branch. Each release has a tag, such as
+`v3.2.0`, so use `git checkout v3.2.0` before you build to get that version.
 
 ## Credits and license
 
