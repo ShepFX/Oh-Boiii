@@ -8,8 +8,8 @@ namespace {
 struct lexer_state {
   const std::string &source;
   size_t pos{};
-  int line{};
-  int column{};
+  int line{1};
+  int column{1};
 
   lexer_state(const std::string &src) : source(src) {}
 
@@ -301,6 +301,36 @@ token_type keyword_or_identifier(const std::string &word) {
   }
   return token_type::t_identifier;
 }
+
+// Whether a value ends here, so that a following '&' joins it to another value
+// instead of naming a function
+bool ends_operand(const std::vector<token> &tokens) {
+  if (tokens.empty()) {
+    return false;
+  }
+
+  switch (tokens.back().type) {
+  case token_type::t_identifier:
+  case token_type::t_number_int:
+  case token_type::t_number_float:
+  case token_type::t_string:
+  case token_type::t_istring:
+  case token_type::t_hash_string:
+  case token_type::t_true:
+  case token_type::t_false:
+  case token_type::t_undefined:
+  case token_type::t_self:
+  case token_type::t_level:
+  case token_type::t_game:
+  case token_type::t_anim:
+  case token_type::t_world:
+  case token_type::t_rparen:
+  case token_type::t_rbracket:
+    return true;
+  default:
+    return false;
+  }
+}
 } // namespace
 
 lexer_result tokenize(const std::string &source) {
@@ -421,8 +451,8 @@ lexer_result tokenize(const std::string &source) {
 
     // &func_name is a function reference (same as ::func_name)
     // &namespace::func is a namespaced function reference
-    if ((c == '&' || (c == ':' && s.peek_next() == ':')) &&
-        is_ident_start(s.peek_next())) {
+    if (c == '&' && is_ident_start(s.peek_next()) &&
+        !ends_operand(result.tokens)) {
       s.advance();
       std::string word;
       while (!s.at_end() && is_ident_char(s.peek())) {
@@ -777,7 +807,7 @@ lexer_result tokenize(const std::string &source) {
       tok.value = ",";
       break;
     case '.': {
-      if (s.peek() == '.' && s.peek_at(2) == '.') {
+      if (s.peek() == '.' && s.peek_next() == '.') {
         s.advance();
         s.advance();
         tok.type = token_type::t_triple_dot;

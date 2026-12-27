@@ -96,12 +96,200 @@ using func_define_map =
     std::unordered_map<std::string,
                        std::pair<std::vector<std::string>, std::string>>;
 
+// Steps over a string literal, starting at its opening quote
+size_t skip_string(const std::string_view text, size_t pos) {
+  for (++pos; pos < text.size() && text[pos] != '"'; ++pos) {
+    if (text[pos] == '\\') {
+      ++pos;
+    }
+  }
+  return std::min(pos + 1, text.size());
+}
+
+bool is_word_char(const char c) {
+  return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+}
+
+size_t skip_word(const std::string_view text, size_t pos) {
+  while (pos < text.size() && is_word_char(text[pos])) {
+    ++pos;
+  }
+  return pos;
+}
+
+// Where a `//` comment starts, or the end of the text if it has none
+size_t find_line_comment(const std::string_view text) {
+  for (size_t pos = 0; pos < text.size();) {
+    if (text[pos] == '"') {
+      pos = skip_string(text, pos);
+    } else if (text.substr(pos).starts_with("//")) {
+      return pos;
+    } else {
+      ++pos;
+    }
+  }
+  return text.size();
+}
+
+// Expands the macros in one line of script, the way C does: strings and
+// comments are left alone, the result of a macro is searched for more macros,
+// and a macro is never expanded inside itself.
+class macro_expander {
+public:
+  macro_expander(const define_map &defines, const func_define_map &func_defines,
+                 const std::string &filename, const int32_t line_number)
+      : defines_(defines), func_defines_(func_defines), filename_(filename),
+        line_number_(line_number) {}
+
+  std::string expand(const std::string_view text) {
+    std::string result;
+    result.reserve(text.size());
+
+    for (size_t pos = 0; pos < text.size();) {
+      const size_t start = pos;
+      const char c = text[pos];
+      if (c == '"') {
+        pos = skip_string(text, pos);
+      } else if (text.substr(pos).starts_with("//")) {
+        pos = text.size();
+      } else if (!is_word_char(c)) {
+        ++pos;
+      } else {
+        pos = skip_word(text, pos);
+        // Numbers such as `0xFF` are not names
+        if (std::isdigit(static_cast<unsigned char>(c)) == 0 &&
+            expand_name(text, std::string(text.substr(start, pos - start)), pos,
+                        result)) {
+          continue;
+        }
+      }
+      result += text.substr(start, pos - start);
+    }
+
+    return result;
+  }
+
+private:
+  const define_map &defines_;
+  const func_define_map &func_defines_;
+  const std::string &filename_;
+  int32_t line_number_;
+  std::vector<std::string> active_;
+
+  // Adds the expansion of `name` to `result`. `pos` is where the name ends, and
+  // moves past the arguments of a macro that takes some.
+  bool expand_name(const std::string_view text, const std::string &name,
+                   size_t &pos, std::string &result) {
+    if (std::ranges::find(active_, name) != active_.end()) {
+      return false;
+    }
+
+    if (pos < text.size() && text[pos] == '(') {
+      const auto macro = func_defines_.find(name);
+      size_t end = pos;
+      std::vector<std::string> args;
+      if (macro != func_defines_.end() && read_arguments(text, end, args)) {
+        const auto &[params, body] = macro->second;
+        for (std::string &arg : args) {
+          arg = expand(arg);
+        }
+        result += expand_inside(name, substitute(body, params, args));
+        pos = end;
+        return true;
+      }
+    }
+
+    if (const auto macro = defines_.find(name); macro != defines_.end()) {
+      result += expand_inside(name, macro->second);
+      return true;
+    }
+    if (name == "__FILE__") {
+      result += "\"" + filename_ + "\"";
+      return true;
+    }
+    if (name == "__LINE__") {
+      result += std::to_string(line_number_);
+      return true;
+    }
+    return false;
+  }
+
+  std::string expand_inside(const std::string &name, const std::string &body) {
+    active_.push_back(name);
+    std::string result = expand(body);
+    active_.pop_back();
+    return result;
+  }
+
+  // Reads `(a, b)`, starting at the bracket. Fails if it isn't closed on this
+  // line.
+  static bool read_arguments(const std::string_view text, size_t &pos,
+                             std::vector<std::string> &args) {
+    const auto add = [&args](std::string_view arg) {
+      const size_t first = arg.find_first_not_of(" \t");
+      const size_t last = arg.find_last_not_of(" \t");
+      args.emplace_back(first == std::string_view::npos
+                            ? std::string_view{}
+                            : arg.substr(first, last - first + 1));
+    };
+
+    int32_t depth = 0;
+    size_t start = pos + 1;
+    for (size_t i = pos; i < text.size();) {
+      const char c = text[i];
+      if (c == '"') {
+        i = skip_string(text, i);
+        continue;
+      }
+      if (c == '(' || c == '[' || c == '{') {
+        ++depth;
+      } else if (c == ')' || c == ']' || c == '}') {
+        --depth;
+      }
+      if (depth == 0 || (depth == 1 && c == ',')) {
+        add(text.substr(start, i - start));
+        start = i + 1;
+      }
+      ++i;
+      if (depth == 0) {
+        pos = i;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static std::string substitute(const std::string_view body,
+                                const std::vector<std::string> &params,
+                                const std::vector<std::string> &args) {
+    std::string result;
+    for (size_t pos = 0; pos < body.size();) {
+      const size_t start = pos;
+      if (body[pos] == '"') {
+        pos = skip_string(body, pos);
+      } else if (is_word_char(body[pos])) {
+        pos = skip_word(body, pos);
+      } else {
+        ++pos;
+      }
+
+      const std::string_view part = body.substr(start, pos - start);
+      const size_t index = std::ranges::find(params, part) - params.begin();
+      result += index < params.size() && index < args.size()
+                    ? std::string_view(args[index])
+                    : part;
+    }
+    return result;
+  }
+};
+
 // Internal preprocessor - shares macro tables across recursive #insert calls
 std::string preprocess_impl(const std::string &source,
                             const std::string &filename,
                             std::unordered_set<std::string> &included_files,
                             std::string &error, define_map &defines,
-                            func_define_map &func_defines) {
+                            func_define_map &func_defines,
+                            std::vector<int32_t> &line_map) {
   const std::string canon = std::filesystem::path(filename).generic_string();
   if (included_files.contains(canon)) {
     return {};
@@ -130,9 +318,22 @@ std::string preprocess_impl(const std::string &source,
   output.reserve(source.size());
   std::string line;
   int32_t line_number = 0;
+  int32_t next_line_number = 1;
+
+  // Notes which line of the script each new line of output came from. Inserted
+  // files count as the line that inserted them.
+  size_t mapped = 0;
+  const auto map_output_lines = [&] {
+    for (; mapped < output.size(); ++mapped) {
+      if (output[mapped] == '\n') {
+        line_map.push_back(line_number);
+      }
+    }
+  };
 
   while (std::getline(stream, line)) {
-    line_number++;
+    map_output_lines();
+    line_number = next_line_number++;
     if (!line.empty() && line.back() == '\r') {
       line.pop_back();
     }
@@ -150,6 +351,7 @@ std::string preprocess_impl(const std::string &source,
       if (!std::getline(stream, next_line)) {
         break;
       }
+      next_line_number++;
       if (!next_line.empty() && next_line.back() == '\r') {
         next_line.pop_back();
       }
@@ -298,10 +500,7 @@ std::string preprocess_impl(const std::string &source,
           for (; i < rest.size() && (rest[i] == ' ' || rest[i] == '\t'); ++i) {
           }
           std::string body = rest.substr(i);
-          const size_t comment_pos = body.find("//");
-          if (comment_pos != std::string::npos) {
-            body = body.substr(0, comment_pos);
-          }
+          body = body.substr(0, find_line_comment(body));
           while (!body.empty() && (body.back() == ' ' || body.back() == '\t')) {
             body.pop_back();
           }
@@ -310,10 +509,7 @@ std::string preprocess_impl(const std::string &source,
           for (; i < rest.size() && (rest[i] == ' ' || rest[i] == '\t'); ++i) {
           }
           std::string value = rest.substr(i);
-          const size_t comment_pos = value.find("//");
-          if (comment_pos != std::string::npos) {
-            value = value.substr(0, comment_pos);
-          }
+          value = value.substr(0, find_line_comment(value));
           while (!value.empty() &&
                  (value.back() == ' ' || value.back() == '\t')) {
             value.pop_back();
@@ -343,9 +539,10 @@ std::string preprocess_impl(const std::string &source,
         const auto [file_content, resolved_path] =
             resolve_insert_file(insert_path, filename);
         if (!file_content.empty()) {
+          std::vector<int32_t> inserted_lines;
           std::string inserted =
               preprocess_impl(file_content, resolved_path, included_files,
-                              error, defines, func_defines);
+                              error, defines, func_defines, inserted_lines);
           output += inserted;
           if (!inserted.empty() && inserted.back() != '\n') {
             output += '\n';
@@ -385,142 +582,9 @@ std::string preprocess_impl(const std::string &source,
       continue;
     }
 
-    std::string processed = line;
-
-    for (auto &[name, def] : func_defines) {
-      auto &[params, body] = def;
-      size_t search_pos = 0;
-      while ((search_pos = processed.find(name, search_pos)) !=
-             std::string::npos) {
-        if (search_pos > 0 && (std::isalnum(static_cast<unsigned char>(
-                                   processed[search_pos - 1])) != 0 ||
-                               processed[search_pos - 1] == '_')) {
-          search_pos++;
-          continue;
-        }
-        size_t after_name = search_pos + name.size();
-        if (after_name < processed.size() &&
-            (std::isalnum(static_cast<unsigned char>(processed[after_name])) !=
-                 0 ||
-             processed[after_name] == '_')) {
-          search_pos++;
-          continue;
-        }
-
-        if (after_name < processed.size() && processed[after_name] == '(') {
-          size_t paren_start = after_name + 1;
-          int32_t depth = 1;
-          size_t pi = paren_start;
-          while (pi < processed.size() && depth > 0) {
-            if (processed[pi] == '(') {
-              depth++;
-            } else if (processed[pi] == ')') {
-              depth--;
-            }
-            if (depth > 0) {
-              pi++;
-            }
-          }
-          if (depth == 0) {
-            std::string args_str =
-                processed.substr(paren_start, pi - paren_start);
-            size_t paren_end = pi + 1;
-
-            std::vector<std::string> args;
-            int32_t d = 0;
-            size_t arg_start = 0;
-            for (size_t ai = 0; ai <= args_str.size(); ai++) {
-              if (ai == args_str.size() || (args_str[ai] == ',' && d == 0)) {
-                std::string arg = args_str.substr(arg_start, ai - arg_start);
-                size_t fs = arg.find_first_not_of(" \t");
-                size_t ls = arg.find_last_not_of(" \t");
-                if (fs != std::string::npos) {
-                  args.push_back(arg.substr(fs, ls - fs + 1));
-                } else {
-                  args.emplace_back("");
-                }
-                arg_start = ai + 1;
-              } else {
-                if (args_str[ai] == '(') {
-                  d++;
-                } else if (args_str[ai] == ')') {
-                  d--;
-                }
-              }
-            }
-
-            std::string expanded = body;
-            for (size_t pi2 = 0; pi2 < params.size() && pi2 < args.size();
-                 pi2++) {
-              size_t sp = 0;
-              while ((sp = expanded.find(params[pi2], sp)) !=
-                     std::string::npos) {
-                if (sp > 0 && (std::isalnum(static_cast<unsigned char>(
-                                   expanded[sp - 1])) != 0 ||
-                               expanded[sp - 1] == '_')) {
-                  sp++;
-                  continue;
-                }
-                size_t ep = sp + params[pi2].size();
-                if (ep < expanded.size() &&
-                    (std::isalnum(static_cast<unsigned char>(expanded[ep])) !=
-                         0 ||
-                     expanded[ep] == '_')) {
-                  sp++;
-                  continue;
-                }
-                expanded.replace(sp, params[pi2].size(), args[pi2]);
-                sp += args[pi2].size();
-              }
-            }
-
-            processed.replace(search_pos, paren_end - search_pos, expanded);
-          } else {
-            search_pos++;
-          }
-        } else {
-          search_pos++;
-        }
-      }
-    }
-
-    for (auto &[name, value] : defines) {
-      size_t search_pos = 0;
-      while ((search_pos = processed.find(name, search_pos)) !=
-             std::string::npos) {
-        if (search_pos > 0 && (std::isalnum(static_cast<unsigned char>(
-                                   processed[search_pos - 1])) != 0 ||
-                               processed[search_pos - 1] == '_')) {
-          search_pos++;
-          continue;
-        }
-        size_t after = search_pos + name.size();
-        if (after < processed.size() &&
-            (std::isalnum(static_cast<unsigned char>(processed[after])) != 0 ||
-             processed[after] == '_')) {
-          search_pos++;
-          continue;
-        }
-        processed.replace(search_pos, name.size(), value);
-        search_pos += value.size();
-      }
-    }
-
-    // Built-in macros: __FILE__, __LINE__, __DATE__, __TIME__
-    {
-      size_t pos = 0;
-      std::string file_val = "\"" + filename + "\"";
-      while ((pos = processed.find("__FILE__", pos)) != std::string::npos) {
-        processed.replace(pos, 8, file_val);
-        pos += file_val.size();
-      }
-      pos = 0;
-      std::string line_val = std::to_string(line_number);
-      while ((pos = processed.find("__LINE__", pos)) != std::string::npos) {
-        processed.replace(pos, 8, line_val);
-        pos += line_val.size();
-      }
-    }
+    const std::string processed =
+        macro_expander(defines, func_defines, filename, line_number)
+            .expand(line);
 
     output += processed;
     output += '\n';
@@ -529,12 +593,13 @@ std::string preprocess_impl(const std::string &source,
     }
   }
 
+  map_output_lines();
   return output;
 }
 
 std::string preprocess(const std::string &source, const std::string &filename,
                        std::unordered_set<std::string> &included_files,
-                       std::string &error) {
+                       std::string &error, std::vector<int32_t> &line_map) {
   define_map defines;
   func_define_map func_defines;
 
@@ -614,7 +679,7 @@ std::string preprocess(const std::string &source, const std::string &filename,
   defines["VERTICAL_ALIGN_CENTER_SAFEAREA"] = "7";
 
   return preprocess_impl(source, filename, included_files, error, defines,
-                         func_defines);
+                         func_defines, line_map);
 }
 
 struct addcommand_callback_entry {
@@ -849,15 +914,17 @@ bool append_generated_addcommand_dispatch(const ast_ptr &root,
 }
 } // namespace
 
-compile_result compile(game::scr::scriptInstance_t inst,
-                       const std::string &source, const std::string &filename) {
+static compile_result compile_script(game::scr::scriptInstance_t inst,
+                                     const std::string &source,
+                                     const std::string &filename) {
   compile_result result{};
 
   // Step 0: Preprocess (#define, #insert)
   std::unordered_set<std::string> included_files;
   std::string preprocess_error;
+  std::vector<int32_t> line_map;
   std::string preprocessed =
-      preprocess(source, filename, included_files, preprocess_error);
+      preprocess(source, filename, included_files, preprocess_error, line_map);
   if (!preprocess_error.empty()) {
     result.errors.push_back({.message = preprocess_error,
                              .file = filename,
@@ -867,13 +934,24 @@ compile_result compile(game::scr::scriptInstance_t inst,
   }
 
   // Step 1: Tokenize
-  const lexer_result lex_result = tokenize(preprocessed);
+  const auto source_line = [&line_map](const int32_t line) {
+    const size_t index = static_cast<size_t>(line) - 1;
+    return index < line_map.size() ? line_map[index]
+           : line_map.empty()      ? line
+                                   : line_map.back();
+  };
+
+  lexer_result lex_result = tokenize(preprocessed);
   if (!lex_result.success) {
     result.errors.push_back({.message = lex_result.error,
                              .file = filename,
-                             .line = lex_result.error_line,
+                             .line = source_line(lex_result.error_line),
                              .column = lex_result.error_column});
     return result;
+  }
+
+  for (token &tok : lex_result.tokens) {
+    tok.line = source_line(tok.line);
   }
 
   // Step 2: Parse
@@ -917,6 +995,23 @@ compile_result compile(game::scr::scriptInstance_t inst,
   }
   result.replacefuncs = std::move(emit_result.replacefuncs);
   return result;
+}
+
+compile_result compile(game::scr::scriptInstance_t inst,
+                       const std::string &source, const std::string &filename) {
+  // Scripts are compiled in parallel, where an error that escapes would close
+  // the game
+  try {
+    return compile_script(inst, source, filename);
+  } catch (const std::exception &e) {
+    compile_result result{};
+    result.errors.push_back(
+        {.message = std::string("Internal compiler error: ") + e.what(),
+         .file = filename,
+         .line = 0,
+         .column = 0});
+    return result;
+  }
 }
 } // namespace compiler
 } // namespace gsc

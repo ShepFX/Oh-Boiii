@@ -2,6 +2,8 @@
 
 #include "emitter.hpp"
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstring>
 
 #include "component/gsc/func/func.hpp"
@@ -14,11 +16,26 @@ using namespace game::scr::vm;
 using namespace game::scr::vm::op;
 
 int64_t parse_int(const std::string &v) {
+  const bool is_hex =
+      v.size() > 1 && v[0] == '0' && (v[1] == 'x' || v[1] == 'X');
+  const char *const begin = v.data() + (is_hex ? 2 : 0);
+  const char *const end = v.data() + v.size();
+
   int64_t val = 0;
-  if (v.size() > 2 && v[0] == '0' && (v[1] == 'x' || v[1] == 'X')) {
-    val = std::stoll(v, nullptr, 16);
-  } else {
-    val = std::stoll(v);
+  const auto [ptr, ec] = std::from_chars(begin, end, val, is_hex ? 16 : 10);
+  if (ec == std::errc::result_out_of_range) {
+    throw std::runtime_error("Number is too large: " + v);
+  }
+  if (ec != std::errc{} || ptr != end) {
+    throw std::runtime_error("Invalid number: " + v);
+  }
+  return val;
+}
+
+float parse_float(const std::string &v) {
+  const float val = std::strtof(v.c_str(), nullptr);
+  if (!std::isfinite(val)) {
+    throw std::runtime_error("Number is too large: " + v);
   }
   return val;
 }
@@ -174,14 +191,15 @@ struct emitter_state {
 
   int32_t temp_var_counter{};
 
+  // Where the statement being emitted starts, for error messages
+  int32_t source_line{};
+  int32_t source_column{};
+
   std::vector<gsc::hash_name_pair> hash_names;
   std::unordered_set<ScrVarCanonicalName_t> function_names;
   std::vector<replacefunc_entry> replacefuncs;
 
-  struct {
-    std::vector<LineStartAddress> start_addresses;
-    uint64_t current = 0;
-  } line;
+  std::vector<LineStartAddress> line_start_addresses;
 
   void record_hash(const std::string &name, int32_t line = 0,
                    uint8_t params = 0, bool function_def = false) {
@@ -206,12 +224,13 @@ struct emitter_state {
     label_positions[id] = static_cast<uint32_t>(current_func->bytecode.size());
   }
 
-  void update_line_info(uint64_t val) {
-    while (val > line.current || line.start_addresses.empty()) {
-      line.start_addresses.push_back(
+  // The table has one entry for each line, so entry 0 is line 1. Lines without
+  // any code share the address of the next line that has some.
+  void update_line_info(uint64_t line) {
+    while (line_start_addresses.size() < line) {
+      line_start_addresses.push_back(
           {.export_index = current_export_index,
            .export_offset = current_func->bytecode.size()});
-      line.current = std::min(line.current + 1, val);
     }
   }
   template <typename T> void emit(T v, uint64_t line) {
@@ -268,15 +287,25 @@ struct emitter_state {
                                          static_cast<uint32_t>(aligned_ofs));
   }
 
+  // The tree that `%anim` and `#animtree` belong to
+  animtree_entry &current_animtree() {
+    if (animtrees.empty()) {
+      throw std::runtime_error(
+          "Animations need a #using_animtree line above the function");
+    }
+    return animtrees.back();
+  }
+
   void emit_tree_anim(const std::string &name, uint64_t line) {
+    animtree_entry &animtree = current_animtree();
     emit<Opcode>(Opcode::GetAnimation, line);
     const size_t name_idx = add_string(name);
     const size_t animtree_idx = animtrees.size() - 1;
     const size_t aligned_ofs = emit_aligned<scr_anim_t>(
-        {.index = static_cast<uint16_t>(animtrees[animtree_idx].anims.size()),
+        {.index = static_cast<uint16_t>(animtree.anims.size()),
          .tree = static_cast<uint16_t>(animtree_idx)},
         line);
-    animtrees[animtrees.size() - 1].anims.push_back(
+    animtree.anims.push_back(
         {.name_str_index = name_idx,
          .reference = {current_export_index, aligned_ofs}});
   }
@@ -698,7 +727,7 @@ bool try_get_vector_constant(const ast_ptr &node, float &value) {
 
   try {
     if (node->type == node_type::n_float_number) {
-      value = std::stof(node->value);
+      value = parse_float(node->value);
       return true;
     }
 
@@ -719,6 +748,12 @@ bool try_get_vector_constant(const ast_ptr &node, float &value) {
   return false;
 }
 
+void emit_inc_dec(emitter_state &s, const ast_ptr &node) {
+  emit_lvalue(s, node->children[0], true, false);
+  s.emit<Opcode>(node->value.ends_with("++") ? Opcode::Inc : Opcode::Dec,
+                 node->line);
+}
+
 void emit_expression(emitter_state &s, const ast_ptr &node,
                      bool hash_literal_strings, bool ref_global) {
   if (node) {
@@ -728,7 +763,7 @@ void emit_expression(emitter_state &s, const ast_ptr &node,
       break;
     }
     case node_type::n_float_number: {
-      float fval = std::stof(node->value);
+      float fval = parse_float(node->value);
       s.emit<Opcode>(Opcode::GetFloat, node->line);
       s.emit_aligned<float>(fval, node->line);
       break;
@@ -742,11 +777,11 @@ void emit_expression(emitter_state &s, const ast_ptr &node,
       break;
     }
     case node_type::n_animtree: {
+      animtree_entry &animtree = s.current_animtree();
       s.emit<Opcode>(Opcode::GetInteger, node->line);
       const size_t aligned_pos = s.emit_aligned<uint32_t>(
           static_cast<uint32_t>(s.animtrees.size() - 1), node->line);
-      s.animtrees[s.animtrees.size() - 1].references.emplace_back(
-          s.current_export_index, aligned_pos);
+      animtree.references.emplace_back(s.current_export_index, aligned_pos);
       break;
     }
     case node_type::n_tree_anim: {
@@ -1021,7 +1056,6 @@ void emit_expression(emitter_state &s, const ast_ptr &node,
             node->children[0]->type == node_type::n_number) {
           emit_get_number(s, -1 * parse_int(node->children[0]->value),
                           node->line);
-          node->children = {};
         } else {
           emit_expression(s, node->children[0]);
           emit_get_number(s, -1, node->line);
@@ -1238,11 +1272,14 @@ void emit_expression(emitter_state &s, const ast_ptr &node,
     }
 
     case node_type::n_inc_dec: {
-      emit_lvalue(s, node->children[0], true, false);
-      if (node->value == "post++" || node->value == "pre++") {
-        s.emit<Opcode>(Opcode::Inc, node->line);
-      } else {
-        s.emit<Opcode>(Opcode::Dec, node->line);
+      // `Inc` and `Dec` leave no value behind, so read it before or after
+      const bool is_post = node->value.starts_with("post");
+      if (is_post) {
+        emit_expression(s, node->children[0]);
+      }
+      emit_inc_dec(s, node);
+      if (!is_post) {
+        emit_expression(s, node->children[0]);
       }
       break;
     }
@@ -1303,6 +1340,11 @@ void emit_lvalue(emitter_state &s, const ast_ptr &node, bool is_ref,
 
 void emit_statement(emitter_state &s, const ast_ptr &node) {
   if (node) {
+    if (node->type != node_type::n_block) {
+      s.source_line = node->line;
+      s.source_column = node->column;
+    }
+
     switch (node->type) {
     case node_type::n_block:
       emit_block(s, node);
@@ -1452,12 +1494,7 @@ void emit_statement(emitter_state &s, const ast_ptr &node) {
     }
 
     case node_type::n_inc_dec: {
-      emit_lvalue(s, node->children[0], true, false);
-      if (node->value == "post++" || node->value == "pre++") {
-        s.emit<Opcode>(Opcode::Inc, node->line);
-      } else {
-        s.emit<Opcode>(Opcode::Dec, node->line);
-      }
+      emit_inc_dec(s, node);
       break;
     }
 
@@ -1661,9 +1698,11 @@ void emit_statement(emitter_state &s, const ast_ptr &node) {
       s.emit<Opcode>(Opcode::SetVariableField, node->line);
 
       int32_t switch_end = s.new_label();
+      // `break` leaves the switch, `continue` still belongs to the loop
+      const int32_t loop_continue =
+          s.loop_stack.empty() ? -1 : s.loop_stack.back().continue_label;
       s.loop_stack.push_back(
-          {.break_label = switch_end,
-           .continue_label = -1}); // break goes to switch_end
+          {.break_label = switch_end, .continue_label = loop_continue});
 
       // Emit cases as if-else chain
       std::vector<int> case_labels;
@@ -1722,7 +1761,7 @@ void emit_statement(emitter_state &s, const ast_ptr &node) {
     }
 
     case node_type::n_continue: {
-      if (s.loop_stack.empty()) {
+      if (s.loop_stack.empty() || s.loop_stack.back().continue_label < 0) {
         throw std::runtime_error("'continue' outside of loop at line " +
                                  std::to_string(node->line));
       }
@@ -1833,6 +1872,9 @@ void emit_function(emitter_state &s, const ast_ptr &node) {
   const std::shared_ptr<ast_node> &params_node = node->children[1];
   const std::shared_ptr<ast_node> &body_node = node->children[2];
 
+  s.source_line = node->line;
+  s.source_column = node->column;
+
   export_entry exp{};
   exp.function_hash = gsc::gsc_hash(func_name);
   exp.namespace_hash = s.script_namespace;
@@ -1861,6 +1903,7 @@ void emit_function(emitter_state &s, const ast_ptr &node) {
     switch (param->type) {
     case node_type::n_variadic_param: {
       pass.variadic = true;
+      s.current_func->flags |= GSC_EXPORT_FLAGS::VARARG;
       pname = "vararg";
       break;
     }
@@ -1891,6 +1934,11 @@ void emit_function(emitter_state &s, const ast_ptr &node) {
   int32_t saved_temp = s.temp_var_counter;
   pre_register_temps(s, body_node);
   s.temp_var_counter = saved_temp;
+
+  if (s.current_func->locals.size() > std::numeric_limits<uint8_t>::max()) {
+    throw std::runtime_error("Function '" + func_name +
+                             "' has more than 255 variables");
+  }
 
   if (s.current_func->locals.empty()) {
     s.emit<Opcode>(Opcode::CheckClearParams, node->line);
@@ -1949,6 +1997,9 @@ void emit_function(emitter_state &s, const ast_ptr &node) {
 
   s.emit<Opcode>(Opcode::End, node->line);
 
+  s.source_line = node->line;
+  s.source_column = node->column;
+
   for (const jump_fixup &fixup : s.jump_fixups) {
     const std::unordered_map<int, uint32_t>::iterator it =
         s.label_positions.find(fixup.target_label);
@@ -1957,10 +2008,16 @@ void emit_function(emitter_state &s, const ast_ptr &node) {
                                func_name + "'");
     }
 
-    const int16_t offset =
-        static_cast<int16_t>(static_cast<int32_t>(it->second) -
-                             static_cast<int32_t>(fixup.jump_end));
-    write_at<int16_t>(s.current_func->bytecode, fixup.offset_location, offset);
+    const int32_t offset =
+        static_cast<int32_t>(it->second) - static_cast<int32_t>(fixup.jump_end);
+    if (!std::in_range<int16_t>(offset)) {
+      throw std::runtime_error("A loop, if or switch in function '" +
+                               func_name +
+                               "' is too long. Move some of it to another "
+                               "function");
+    }
+    write_at<int16_t>(s.current_func->bytecode, fixup.offset_location,
+                      static_cast<int16_t>(offset));
   }
 }
 
@@ -2152,7 +2209,7 @@ std::vector<uint8_t> build_gdb(emitter_state &s, const GSC_OBJ *obj) {
   std::vector<uint8_t> output;
   output.resize(sizeof(GSC_GDB));
 
-  for (const LineStartAddress &line : s.line.start_addresses) {
+  for (const LineStartAddress &line : s.line_start_addresses) {
     const uint64_t bytecode_offset =
         s.exports[line.export_index].bytecode_offset + line.export_offset;
     write(output, bytecode_offset);
@@ -2176,7 +2233,7 @@ std::vector<uint8_t> build_gdb(emitter_state &s, const GSC_OBJ *obj) {
   header->source_crc = obj->source_crc;
 
   header->lineinfo_offset = sizeof(GSC_GDB);
-  header->lineinfo_count = s.line.start_addresses.size();
+  header->lineinfo_count = s.line_start_addresses.size();
   header->stringtable_offset = stringtable_offset;
   header->stringtable_count = string_count;
 
@@ -2310,6 +2367,8 @@ emitter_result emit(scriptInstance_t inst, const ast_ptr &root,
   } catch (const std::runtime_error &e) {
     result.success = false;
     result.error = e.what();
+    result.error_line = state.source_line;
+    result.error_column = state.source_column;
   }
 
   return result;
