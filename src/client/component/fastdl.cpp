@@ -154,9 +154,7 @@ private:
     case download_phase::installing:
       return "Installing...";
     default:
-      return std::format(
-          "{} of {}: {}", progress.file_index, progress.file_count,
-          progress.file.substr(progress.file.find_last_of('/') + 1));
+      return "Downloading...";
     }
   }
 };

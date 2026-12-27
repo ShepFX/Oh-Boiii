@@ -9,18 +9,25 @@ local ORANGE = { 1, 0.55, 0.1 }
 local POLL_MS = 100
 -- Long enough to be seen when a download is over in a moment
 local MIN_VISIBLE_MS = 2000
-local PANEL_WIDTH = 380
-local PANEL_HEIGHT = 112
+-- As wide as the game's own "Connecting" box, and right above it when joining
+local PANEL_WIDTH = 302
+local PANEL_HEIGHT = 68
+local JOIN_PANEL_BOTTOM = 99
 local PANEL_RIGHT = 64
 local PANEL_BOTTOM = 96
--- Joining a server waits for this one, so it goes in the middle
-local JOIN_PANEL_SCALE = 1.5
-local JOIN_PANEL_BOTTOM = 130
-local PADDING = 14
+local PADDING = 10
 local BAR_WIDTH = PANEL_WIDTH - PADDING * 2
+local BAR_TOP = 35
+local BAR_HEIGHT = 4
+local TITLE_TOP = 8
+local TITLE_HEIGHT = 22
+local DETAILS_TOP = 44
+local TEXT_HEIGHT = 17
+local GREY = { 0.7, 0.7, 0.7 }
+local WHITE = { 1, 1, 1 }
 local TEXT_FONT = "fonts/RefrigeratorDeluxe-Regular.ttf"
 local TITLE_FONT = "fonts/UnitedSansSmCdMd.ttf"
-local MAX_TITLE_LENGTH = 36
+local MAX_TITLE_LENGTH = 30
 local MAX_STATUS_LENGTH = 52
 local QUESTION_OVERLAY = "ClientQuestion"
 
@@ -48,18 +55,12 @@ local function formatTime(seconds)
   return string.format("%ds left", seconds)
 end
 
+-- The text on the left and on the right below the bar
 local function describeProgress(state)
-  if state.total <= 0 then
-    return ""
+  if state.total > 0 and state.eta >= 0 then
+    return formatSize(state.done) .. " / " .. formatSize(state.total), formatTime(state.eta)
   end
-  local parts = { formatSize(state.done) .. " / " .. formatSize(state.total) }
-  if state.speed > 1024 then
-    table.insert(parts, formatSize(state.speed) .. "/s")
-  end
-  if state.eta >= 0 then
-    table.insert(parts, formatTime(state.eta))
-  end
-  return table.concat(parts, "   ")
+  return shorten(state.status, MAX_STATUS_LENGTH), ""
 end
 
 local function newImage(left, right, top, bottom, color, alpha)
@@ -71,36 +72,37 @@ local function newImage(left, right, top, bottom, color, alpha)
   return image
 end
 
-local function newText(top, height, font, alignment)
+local function newText(top, height, font, color, alignment)
   local text = LUI.UIText.new()
   text:setLeftRight(true, true, PADDING, -PADDING)
   text:setTopBottom(true, false, top, top + height)
   text:setTTF(font)
+  text:setRGB(color[1], color[2], color[3])
   text:setAlignment(alignment)
   return text
 end
 
 local function createCancelButton()
   local button = LUI.UIElement.new()
-  button:setLeftRight(false, true, -PADDING - 70, -PADDING)
-  button:setTopBottom(true, false, 10, 32)
+  button:setLeftRight(false, true, -PADDING - 50, 0)
+  button:setTopBottom(true, false, 0, BAR_TOP)
   button:setHandleMouse(true)
   button:setForceMouseEventDispatch(true)
 
   local label = LUI.UIText.new()
-  label:setLeftRight(true, true, 0, 0)
-  label:setTopBottom(true, false, 2, 20)
+  label:setLeftRight(true, true, 0, -PADDING)
+  label:setTopBottom(true, false, TITLE_TOP + 3, TITLE_TOP + 3 + TEXT_HEIGHT)
   label:setTTF(TEXT_FONT)
   label:setAlignment(Enum.LUIAlignment.LUI_ALIGNMENT_RIGHT)
   label:setText(Engine.Localize("MENU_CANCEL_CAPS"))
-  label:setRGB(0.7, 0.7, 0.7)
+  label:setRGB(GREY[1], GREY[2], GREY[3])
   button:addElement(label)
 
   button:registerEventHandler("mouseenter", function()
     label:setRGB(ORANGE[1], ORANGE[2], ORANGE[3])
   end)
   button:registerEventHandler("mouseleave", function()
-    label:setRGB(0.7, 0.7, 0.7)
+    label:setRGB(GREY[1], GREY[2], GREY[3])
   end)
   button:registerEventHandler("leftmousedown", function()
     game.canceldownload()
@@ -114,7 +116,6 @@ local function createPanel(joining)
   if joining then
     panel:setLeftRight(false, false, -PANEL_WIDTH / 2, PANEL_WIDTH / 2)
     panel:setTopBottom(false, true, -JOIN_PANEL_BOTTOM - PANEL_HEIGHT, -JOIN_PANEL_BOTTOM)
-    panel:setScale(JOIN_PANEL_SCALE)
   else
     panel:setLeftRight(false, true, -PANEL_RIGHT - PANEL_WIDTH, -PANEL_RIGHT)
     panel:setTopBottom(false, true, -PANEL_BOTTOM - PANEL_HEIGHT, -PANEL_BOTTOM)
@@ -124,23 +125,25 @@ local function createPanel(joining)
   panel:setPriority(9999)
   panel:setForceMouseEventDispatch(true)
 
-  panel:addElement(newImage(0, PANEL_WIDTH, 0, PANEL_HEIGHT, { 0.06, 0.06, 0.07 }, 0.92))
-  panel:addElement(newImage(0, PANEL_WIDTH, 0, 3, ORANGE, 1))
+  panel:addElement(newImage(0, PANEL_WIDTH, 0, PANEL_HEIGHT, { 0, 0, 0 }, 0.9))
+  panel:addElement(newImage(0, PANEL_WIDTH, 0, 1, WHITE, 0.3))
+  panel:addElement(newImage(0, PANEL_WIDTH, PANEL_HEIGHT - 1, PANEL_HEIGHT, WHITE, 0.3))
+  panel:addElement(newImage(0, 1, 1, PANEL_HEIGHT - 1, WHITE, 0.3))
+  panel:addElement(newImage(PANEL_WIDTH - 1, PANEL_WIDTH, 1, PANEL_HEIGHT - 1, WHITE, 0.3))
 
-  local left = Enum.LUIAlignment.LUI_ALIGNMENT_LEFT
-  panel.title = newText(10, 24, TITLE_FONT, left)
+  local alignment = Enum.LUIAlignment
+  panel.title = newText(TITLE_TOP, TITLE_HEIGHT, TITLE_FONT, WHITE, alignment.LUI_ALIGNMENT_LEFT)
   panel:addElement(panel.title)
-  panel.status = newText(38, 18, TEXT_FONT, left)
-  panel.status:setRGB(0.75, 0.75, 0.78)
-  panel:addElement(panel.status)
 
-  panel:addElement(newImage(PADDING, PADDING + BAR_WIDTH, 64, 72, { 0.2, 0.2, 0.22 }, 1))
-  panel.bar = newImage(PADDING, PADDING, 64, 72, ORANGE, 1)
+  local barBottom = BAR_TOP + BAR_HEIGHT
+  panel:addElement(newImage(PADDING, PADDING + BAR_WIDTH, BAR_TOP, barBottom, WHITE, 0.2))
+  panel.bar = newImage(PADDING, PADDING, BAR_TOP, barBottom, ORANGE, 1)
   panel:addElement(panel.bar)
 
-  panel.details = newText(82, 18, TEXT_FONT, left)
-  panel.details:setRGB(0.75, 0.75, 0.78)
+  panel.details = newText(DETAILS_TOP, TEXT_HEIGHT, TEXT_FONT, GREY, alignment.LUI_ALIGNMENT_LEFT)
   panel:addElement(panel.details)
+  panel.timeLeft = newText(DETAILS_TOP, TEXT_HEIGHT, TEXT_FONT, WHITE, alignment.LUI_ALIGNMENT_RIGHT)
+  panel:addElement(panel.timeLeft)
 
   panel.cancelButton = createCancelButton()
   panel:addElement(panel.cancelButton)
@@ -179,8 +182,9 @@ local function updatePanel(root, state)
 
   local progress = state.total > 0 and math.min(state.done / state.total, 1) or 0
   panel.title:setText(shorten(state.title, MAX_TITLE_LENGTH))
-  panel.status:setText(shorten(state.status, MAX_STATUS_LENGTH))
-  panel.details:setText(describeProgress(state))
+  local details, timeLeft = describeProgress(state)
+  panel.details:setText(details)
+  panel.timeLeft:setText(timeLeft)
   panel.bar:setLeftRight(true, false, PADDING, PADDING + BAR_WIDTH * progress)
   panel.cancelButton:setAlpha(state.cancellable and 1 or 0)
 end
