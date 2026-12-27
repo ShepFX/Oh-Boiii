@@ -7,6 +7,7 @@ its custom map and mod download by themselves.
   [FastDL](docs/fastdl.md)
 - **Server browser** with search, sorting, filters, favorites, map pictures and
   a LAN tab
+- **FSR upscaling** for more FPS, see [Graphics](#graphics)
 - **Original progression:** you earn levels, unlocks and GobbleGums by playing,
   as in the original game
 - **Multiplayer and zombies**, with custom maps and mods
@@ -19,10 +20,14 @@ its custom map and mod download by themselves.
 **[Download](https://github.com/ShepFX/Oh-Boiii/releases/latest)** ·
 **[Get help or report a bug](https://github.com/ShepFX/Oh-Boiii/issues)**
 
+This page describes version 3.3.0. If the download page doesn't have 3.3.0 yet,
+older versions there don't have everything listed here, such as FSR.
+
 ## Contents
 
 - [Install](#install)
 - [Joining a server](#joining-a-server)
+- [Graphics](#graphics)
 - [Mods and custom maps](#mods-and-custom-maps)
 - [Hosting a server](#hosting-a-server)
 - [Zombies servers](#zombies-server-setup)
@@ -83,10 +88,30 @@ come from the Steam Workshop, as long as the server says which item it uses.
 You're only asked first if a mod has DLLs, as those can do anything on your PC.
 [FastDL](docs/fastdl.md) says where the files go and how to turn this off.
 
-You can join a Multiplayer server from the Zombies menu. The game goes through
-the main menu to switch, which can take up to 30 seconds. Joining a Zombies
-server from the Multiplayer menu isn't fully tested yet. If the screen stays
-black, open the Zombies menu first and join from there.
+You can join a Multiplayer server from the Zombies menu, and the other way
+around. The game goes through the main menu to switch, and a small panel shows
+that it's switching. While the map loads, you see its video and then its picture
+until the match starts. You can cancel on the panel and on the loading screen.
+
+## Graphics
+
+**FSR Upscaling** is in the graphics settings, under **Video**. It draws the 3D
+picture smaller for more FPS, then sharpens it back up to your screen with AMD
+FSR 1. It's off by default and works on any graphics card.
+
+| Level         | Drawn at |
+| :------------ | :------- |
+| Ultra Quality | 77%      |
+| Quality       | 67%      |
+| Balanced      | 59%      |
+| Performance   | 50%      |
+
+A lower percentage gives more FPS and a softer picture. The level sets **Render
+Resolution** for you, and menus and the HUD stay at full resolution. If edges
+shimmer or look harsh, lower **FSR Sharpness**.
+
+You can raise the FPS limit in the same settings, but movement can feel off
+above 250 FPS.
 
 ## Mods and custom maps
 
@@ -276,7 +301,7 @@ build.bat
 The result is `build/bin/x64/Release/oh-boiii.exe`.
 
 The newest work is on the `own-client` branch. Each release has a tag, such as
-`v3.2.0`, so use `git checkout v3.2.0` before you build to get that version.
+`v3.3.0`, so use `git checkout v3.3.0` before you build to get that version.
 
 ## Credits and license
 
