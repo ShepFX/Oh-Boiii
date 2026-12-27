@@ -40,6 +40,7 @@ enum class preview_state { downloading, downloaded, ready, missing };
 struct preview {
   preview_state state = preview_state::downloading;
   std::string image_name;
+  float aspect = 1.0f;
   game::gfx::GfxImage *image = nullptr;
 };
 
@@ -133,6 +134,24 @@ bool cache_preview(const std::string &ugc_name,
   return false;
 }
 
+// Width over height, from the start of a PNG file
+float read_aspect(const std::filesystem::path &path) {
+  std::ifstream file(path, std::ios::binary);
+  std::array<uint8_t, 24> header{};
+  if (!file.read(reinterpret_cast<char *>(header.data()), header.size())) {
+    return 1.0f;
+  }
+  const auto read_size = [&](const size_t at) {
+    return static_cast<uint32_t>(header[at] << 24 | header[at + 1] << 16 |
+                                 header[at + 2] << 8 | header[at + 3]);
+  };
+  const uint32_t width = read_size(16);
+  const uint32_t height = read_size(20);
+  return width && height
+             ? static_cast<float>(width) / static_cast<float>(height)
+             : 1.0f;
+}
+
 void work() {
   while (true) {
     request next;
@@ -144,16 +163,21 @@ void work() {
     }
 
     bool cached = false;
+    float aspect = 1.0f;
     try {
       const std::filesystem::path path = cached_preview_path(next.ugc_name);
       cached = std::filesystem::exists(path) ||
                cache_preview(next.ugc_name, next.folder, path);
+      if (cached) {
+        aspect = read_aspect(path);
+      }
     } catch (const std::exception &) {
       // Shown without a picture
     }
     const std::scoped_lock lock(previews_mutex);
-    previews[next.ugc_name]->state =
-        cached ? preview_state::downloaded : preview_state::missing;
+    preview &entry = *previews[next.ugc_name];
+    entry.aspect = aspect;
+    entry.state = cached ? preview_state::downloaded : preview_state::missing;
   }
 }
 
@@ -224,6 +248,7 @@ void request_installed_items() {
   }
 }
 
+// The image's name and its width over its height, once it's there
 luaReturnCount_e get_preview_image(lua_State *luaVM) {
   const char *ugc_name = lua_tostring(luaVM, 1);
   if (ugc_name && ugc_name[0]) {
@@ -235,7 +260,8 @@ luaReturnCount_e get_preview_image(lua_State *luaVM) {
     }
     if (entry.state == preview_state::ready) {
       lua_pushstring(luaVM, entry.image_name);
-      return luaReturnCount_e::ONE;
+      lua_pushnumber(luaVM, entry.aspect);
+      return luaReturnCount_e::TWO;
     }
   }
 

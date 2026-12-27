@@ -40,7 +40,11 @@ local LIST_WIDTH = 820
 local LIST_ROWS = 19
 local PANEL_LEFT = 900
 local PANEL_WIDTH = 316
-local PANEL_ROWS = 10
+local PANEL_ROWS = 9
+local PICTURE_TOP = 446
+local PICTURE_HEIGHT = 102
+-- How long a server stays picked before we get a picture for its map
+local PICTURE_WAIT_MS = 300
 
 -- In the order of the client's tabs, which count from zero
 local TABS = {
@@ -195,6 +199,8 @@ end, function(model, index)
   setValue(model, "mod", server.mod ~= "" and "Mod: " .. server.mod or "")
   setValue(model, "description", server.description)
   setValue(model, "address", isFriend and "" or server.address)
+  setValue(model, "mapId", not isFriend and server.mapId or "")
+  setValue(model, "pictureId", server.pictureId or "")
 end)
 
 local function filterText(filter)
@@ -364,10 +370,18 @@ local function newRow(class, menu, controller, width, height, addContents)
 end
 
 -- Three blocks with a fourth added on, in front of maps that aren't the game's
+local function newCustomMapBlocks(left, top, scale)
+  local blocks = {}
+  for i, at in ipairs({ { 0, 1.5 }, { 0, 7 }, { 5.5, 7 }, { 7, 0 } }) do
+    local x, y = left + at[1] * scale, top + at[2] * scale
+    blocks[i] = newImage(x, x + 5 * scale, y, y + 5 * scale, BLUE, 0)
+  end
+  return blocks
+end
+
 local function addCustomMapIcon(row, left, top)
-  for _, at in ipairs({ { 0, 1.5 }, { 0, 7 }, { 5.5, 7 }, { 7, 0 } }) do
-    local x, y = left + at[1], top + at[2]
-    local block = addRowWidget(row, newImage(x, x + 5, y, y + 5, BLUE, 0))
+  for _, block in ipairs(newCustomMapBlocks(left, top, 1)) do
+    addRowWidget(row, block)
     onValue(row, block, "customMap", function(custom)
       block:setAlpha(custom)
     end)
@@ -609,26 +623,102 @@ local function addColumns(menu)
   end
 end
 
+-- The picked server's map: the game's own picture, or the Workshop's for a
+-- custom map. Without one, a custom map gets its icon.
+local function addPicture(menu)
+  -- Cuts off what doesn't fit
+  local frame = LUI.UIElement.new()
+  frame:setLeftRight(true, false, PANEL_LEFT, PANEL_LEFT + PANEL_WIDTH)
+  frame:setTopBottom(true, false, PICTURE_TOP, PICTURE_TOP + PICTURE_HEIGHT)
+  frame:setUseStencil(true)
+  frame:addElement(newImage(0, PANEL_WIDTH, 0, PICTURE_HEIGHT, DARK))
+  local blocks = newCustomMapBlocks((PANEL_WIDTH - 48) / 2, (PICTURE_HEIGHT - 48) / 2, 4)
+  for _, block in ipairs(blocks) do
+    frame:addElement(block)
+  end
+  local picture = newImage(0, PANEL_WIDTH, 0, PICTURE_HEIGHT, WHITE, 0)
+  frame:addElement(picture)
+  menu:addElement(frame)
+
+  local function show(image, aspect)
+    -- Wide pictures fill the frame, and squarer ones are shown whole
+    local width = PICTURE_HEIGHT * aspect
+    if aspect >= 1.5 then
+      width = math.max(width, PANEL_WIDTH)
+    end
+    local height = width / aspect
+    local left, top = (PANEL_WIDTH - width) / 2, (PICTURE_HEIGHT - height) / 2
+    picture:setLeftRight(true, false, left, left + width)
+    picture:setTopBottom(true, false, top, top + height)
+    picture:setImage(RegisterImage(image))
+    picture:setAlpha(1)
+  end
+
+  local shownMap = nil
+  -- The custom map whose picture hasn't come in yet
+  local waitingFor = nil
+  local pickedAt = 0
+
+  menu.updatePicture = function()
+    local map = status.shown > 0 and readValue(menu.selected, "mapId") or ""
+    local id = map ~= "" and readValue(menu.selected, "pictureId") or ""
+    local custom = map ~= "" and readValue(menu.selected, "customMap") == 1
+    if shownMap ~= map .. "/" .. id then
+      shownMap = map .. "/" .. id
+      picture:setAlpha(0)
+      for _, block in ipairs(blocks) do
+        block:setAlpha(custom and 1 or 0)
+      end
+      waitingFor = custom and id ~= "" and id or nil
+      pickedAt = Engine.milliseconds()
+      local image = map ~= "" and not custom and CoD.GetMapValue(map, "previewImage", "$black") or "$black"
+      if image ~= "$black" then
+        show(image, 16 / 9)
+      end
+    end
+    if waitingFor and Engine.milliseconds() - pickedAt >= PICTURE_WAIT_MS then
+      local image, aspect = ModsMenu.GetPreview(waitingFor)
+      if image then
+        waitingFor = nil
+        show(image, aspect)
+      end
+    end
+  end
+end
+
 local function addDetails(menu, controller)
-  menu:addElement(newImage(PANEL_LEFT, PANEL_LEFT + PANEL_WIDTH, 480, 640, { 0.07, 0.07, 0.07 }, 0.95))
-  menu:addElement(newImage(PANEL_LEFT, PANEL_LEFT + PANEL_WIDTH, 480, 482, ORANGE))
+  menu:addElement(newImage(PANEL_LEFT, PANEL_LEFT + PANEL_WIDTH, 444, 640, { 0.07, 0.07, 0.07 }, 0.95))
+  menu:addElement(newImage(PANEL_LEFT, PANEL_LEFT + PANEL_WIDTH, 444, 446, ORANGE))
   local lines = {}
   for i, key in ipairs({ "name", "where", "mod", "description", "address" }) do
-    local text = newScrollingText(menu, controller, PANEL_LEFT + 12, PANEL_LEFT + PANEL_WIDTH - 12, 464 + i * 28)
+    local text = newScrollingText(menu, controller, PANEL_LEFT + 12, PANEL_LEFT + PANEL_WIDTH - 12, 550)
     local color = i == 1 and WHITE or GREY
     text.textBox:setRGB(color[1], color[2], color[3])
     menu:addElement(text)
-    lines[key] = text
+    lines[i] = { key = key, text = text }
   end
+  addPicture(menu)
 
   menu.showDetails = function()
-    for key, text in pairs(lines) do
-      text.textBox:setText(status.shown > 0 and readValue(menu.selected, key) or "")
+    local shown = {}
+    for _, line in ipairs(lines) do
+      local value = status.shown > 0 and readValue(menu.selected, line.key) or ""
+      line.text.textBox:setText(value)
+      if value ~= "" then
+        table.insert(shown, line.text)
+      end
     end
+    -- Without gaps, and closer together when there are many
+    local height = #shown > 4 and 18 or 21
+    for i, text in ipairs(shown) do
+      local top = 550 + (i - 1) * height
+      text:setTopBottom(true, false, top, top + 18)
+    end
+    menu.updatePicture()
   end
   LUI.OverrideFunction_CallOriginalSecond(menu, "close", function()
-    for _, text in pairs(lines) do
-      text:close()
+    for _, line in ipairs(lines) do
+      line.text:close()
     end
   end)
 end
@@ -837,6 +927,7 @@ local function addUpdates(menu, controller)
       menu.Filters:updateDataSource(false, false)
     end
 
+    menu.updatePicture()
     menu.paintTabs()
     menu.paintColumns()
     menu.searchText:setText(status.search ~= "" and status.search or "Search by name, map, mode or mod")

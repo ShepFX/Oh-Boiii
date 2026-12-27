@@ -177,6 +177,22 @@ int32_t to_count(const std::string &text) {
   return std::clamp(atoi(text.c_str()), 0, 999);
 }
 
+// Part of a file name later on, so nothing that could lead elsewhere
+std::string find_picture_id(const utils::info_string &info,
+                            const std::string &map) {
+  constexpr size_t MAX_LENGTH = 64;
+  for (const std::string &id : {info.get("workshop_id"), info.get("usermapId"),
+                                utils::string::to_lower(map)}) {
+    if (!id.empty() && id.size() <= MAX_LENGTH &&
+        std::ranges::all_of(id, [](const char c) {
+          return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+        })) {
+      return id;
+    }
+  }
+  return {};
+}
+
 // Nothing if we couldn't join the server anyway
 std::optional<server> read_server(const std::string &address,
                                   const utils::info_string &info,
@@ -187,6 +203,7 @@ std::optional<server> read_server(const std::string &address,
   result.name = clean_text(info.get("hostname"), 128);
   result.description = clean_text(info.get("description"), 256);
   result.map = clean_text(info.get("mapname"), 64);
+  result.picture_id = find_picture_id(info, result.map);
   result.gametype =
       utils::string::to_lower(clean_text(info.get("gametype"), 32));
   result.mod = clean_text(info.get("modName"), 64);
