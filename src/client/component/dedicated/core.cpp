@@ -2,6 +2,8 @@
 
 #include <loader/component_loader.hpp>
 
+#include <game/utils.hpp>
+
 #include <utils/flags.hpp>
 #include <utils/hook.hpp>
 #include <utils/string.hpp>
@@ -151,6 +153,12 @@ struct component final : server_component {
     utils::hook::jump(0x140500980_g, is_online_stub);
     utils::hook::jump(0x1402565D0_g, is_online_stub);
     patch_is_mod_loaded_checks();
+
+    // The client registers this in LootConfig_Init, which the server doesn't
+    // have, and the ranked playlists turned it on. The game's scripts only hand
+    // out Liquid Divinium and Cryptokeys when it is set.
+    game::register_dvar_bool("loot_enabled", true, game::dvarFlags_e::NONE,
+                             "Players earn Liquid Divinium and Cryptokeys");
 
     spawn_server_hook.create(game::sv::SV_SpawnServer, spawn_server_stub);
 

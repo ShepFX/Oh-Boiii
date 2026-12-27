@@ -144,6 +144,14 @@ CScr_GetMethodReverseLookup_SearchCustom(BuiltinMethod method) {
   return CScr_GetMethodReverseLookup_hook.invoke<ScrVarCanonicalName_t>(method);
 }
 
+// Servers always run with fs_game "usermaps", which the engine counts as a mod
+// even on the game's own maps
+void IsUsingMods_IgnoreUsermapsFolder(scriptInstance_t inst) {
+  const std::string_view mod = ugc::active_mod->publisherId;
+  push(inst, (!mod.empty() && mod != "usermaps") ||
+                 ugc::active_usermap->publisherId[0] != '\0');
+}
+
 void PlayerCmd_IsHost_DelegateToFirstClient(scriptInstance_t inst,
                                             scr_entref_t *entref) {
   if (entref->classnum == 0) {
@@ -238,6 +246,10 @@ struct component final : generic_component {
     if (game::is_server()) {
       game::scr::builtin::table::player_methods->IsHost.actionFunc =
           PlayerCmd_IsHost_DelegateToFirstClient;
+
+      // The game's scripts give no Liquid Divinium when mods are in use
+      game::scr::builtin::table::bg::util_functions->IsUsingMods.actionFunc =
+          IsUsingMods_IgnoreUsermapsFolder;
     }
   }
 };
