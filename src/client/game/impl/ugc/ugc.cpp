@@ -107,6 +107,8 @@ inline void UGC_LoadPool_Patches(ExtendedUGCPool *pool, ZoneType zoneType) {
     }
   }
 
+  // Needs the IDs read above
+  workshop::supplement_ugc_from_servers(zoneType);
   workshop::apply_preferred_folders(*pool);
 }
 

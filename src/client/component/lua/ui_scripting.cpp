@@ -1639,7 +1639,7 @@ utils::hook::detour load_dll_hook;
 
 // Mods built for Steam load their DLLs from
 // workshop/content/311210/<id>/..., but our Workshop items are installed in
-// mods/ or usermaps/. Finds the same file in the installed copy.
+// mods/ or usermaps/. Finds the same file in the loaded or installed copy.
 std::optional<std::filesystem::path>
 find_installed_workshop_file(const std::filesystem::path &path) {
   const std::string generic = utils::string::to_lower(path.generic_string());
@@ -1665,13 +1665,17 @@ find_installed_workshop_file(const std::filesystem::path &path) {
     return std::nullopt;
   }
 
-  const std::filesystem::path installed = workshop::find_installed(id);
-  if (installed.empty()) {
+  // There can be a copy from a server next to the player's own
+  std::filesystem::path folder = workshop::find_loaded(id);
+  if (folder.empty()) {
+    folder = workshop::find_installed(id);
+  }
+  if (folder.empty()) {
     return std::nullopt;
   }
   std::error_code ec;
   for (const std::filesystem::path &candidate :
-       {installed / relative, installed / "zone" / relative}) {
+       {folder / relative, folder / "zone" / relative}) {
     if (std::filesystem::is_regular_file(candidate, ec)) {
       return candidate;
     }
