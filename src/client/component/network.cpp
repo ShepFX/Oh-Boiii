@@ -431,11 +431,13 @@ void client_listing_command(const command::params &params) {
     if (curr_chunk_size) {
       const std::string_view chunk =
           complete_listing_view.substr(i, curr_chunk_size);
-      fprintf(stdout, "%s", chunk.data());
+      const int chunk_length = static_cast<int>(chunk.size());
+      fprintf(stdout, "%.*s", chunk_length, chunk.data());
       fflush(stdout);
 
       game::com::Com_Printf(game::consoleChannel_e::CHANNEL_INFO,
-                            game::consoleLabel::DEFAULT, "%s", chunk.data());
+                            game::consoleLabel::DEFAULT, "%.*s", chunk_length,
+                            chunk.data());
     }
   }
 

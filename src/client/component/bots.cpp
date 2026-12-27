@@ -81,7 +81,7 @@ std::vector<BotName> load_bots_names() {
       !buffer.empty()) {
     std::vector<std::string> data = utils::string::split(buffer, '\n');
     for (std::string &entry : data) {
-      utils::string::replace(entry, "\r", "");
+      entry = utils::string::replace(entry, "\r", "");
       utils::string::trim(entry);
 
       if (!entry.empty()) {

@@ -23,7 +23,9 @@ get_and_validate_rcon_command(const std::string &data) {
     return std::nullopt;
   }
 
-  if (params[0] != game::get_rcon_password().value_or("")) {
+  // Without a password rcon is off. An empty one must never match
+  const std::string_view password = game::get_rcon_password().value_or("");
+  if (password.empty() || params[0] != password) {
     return std::nullopt;
   }
 

@@ -47,7 +47,7 @@ bool write_file_bytes(const std::filesystem::path &file, const uint8_t *data,
                  static_cast<std::streamsize>(size));
     stream.flush();
     stream.close();
-    return true;
+    return stream.good();
   }
 
   return false;
@@ -74,7 +74,7 @@ bool read_file(const std::filesystem::path &file, std::string *data) {
       stream.seekg(0, std::ios::beg);
 
       if (size > -1) {
-        data->resize(static_cast<std::uint32_t>(size));
+        data->resize(static_cast<std::size_t>(size));
         stream.read(data->data(), size);
         stream.close();
         return true;

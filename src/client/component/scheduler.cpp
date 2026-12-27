@@ -9,6 +9,24 @@
 
 namespace scheduler {
 
+namespace {
+// The game doesn't expect our exceptions, so one leaving a task would crash it
+// Returns false if the callback failed
+template <typename Callback>
+bool run_guarded(const Callback &callback, const bool log = true) {
+  try {
+    callback();
+    return true;
+  } catch (const std::exception &e) {
+    if (log) {
+      fprintf(stderr, "[Scheduler] A task failed: %s\n", e.what());
+      fflush(stderr);
+    }
+    return false;
+  }
+}
+} // namespace
+
 struct task {
   conditionalSchedulerCallback_t handler;
   std::chrono::milliseconds interval{};
@@ -47,7 +65,9 @@ public:
         } else {
           i->last_call = now;
 
-          const bool res = i->handler();
+          // A task that fails ends here, or it would fail again every frame
+          bool res = COND_END;
+          run_guarded([&] { res = i->handler(); });
           if (res == COND_END) {
             i = tasks.erase(i);
           } else {
@@ -118,8 +138,9 @@ void schedule(const conditionalSchedulerCallback_t &callback, pipeline type,
 void loop(const schedulerCallback_t &callback, const pipeline type,
           const std::chrono::milliseconds delay) {
   schedule(
-      [callback]() {
-        callback();
+      [callback, logged = false]() mutable {
+        // Logged once, as it may well fail every time
+        logged |= !run_guarded(callback, !logged);
         return COND_CONTINUE;
       },
       type, delay);

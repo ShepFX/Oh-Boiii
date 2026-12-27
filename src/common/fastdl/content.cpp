@@ -2,11 +2,8 @@
 
 #include <utils/cryptography.hpp>
 #include <utils/io.hpp>
+#include <utils/json.hpp>
 #include <utils/string.hpp>
-
-#include <rapidjson/document.h>
-#include <rapidjson/stringbuffer.h>
-#include <rapidjson/writer.h>
 
 #include <algorithm>
 #include <array>

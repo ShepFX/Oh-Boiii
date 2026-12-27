@@ -108,16 +108,7 @@ inline constexpr auto BINARY_PAYLOAD_SIZE = 0x14000000;
 
 #include "game/game.hpp" // IWYU pragma: export
 
-#define RAPIDJSON_NOEXCEPT
-#define RAPIDJSON_ASSERT(cond)                                                 \
-  if (cond)                                                                    \
-    ;                                                                          \
-  else                                                                         \
-    throw std::runtime_error("rapidjson assert fail");
-
-#include <rapidjson/document.h>     // IWYU pragma: export
-#include <rapidjson/prettywriter.h> // IWYU pragma: export
-#include <rapidjson/stringbuffer.h> // IWYU pragma: export
+#include <utils/json.hpp> // IWYU pragma: export
 
 #include <gsl-lite/gsl-lite.hpp>
 
