@@ -775,7 +775,9 @@ LUI.createMenu[MENU] = function(controller)
 
   menu.Servers.navigation = { right = menu.Filters }
   menu.Filters.navigation = { left = menu.Servers }
-  CoD.Menu.AddNavigationHandler(menu, menu, controller)
+  if CoD.Menu.AddNavigationHandler then
+    CoD.Menu.AddNavigationHandler(menu, menu, controller)
+  end
 
   frame:setModel(menu.buttonModel, controller)
   menu.update(true)
