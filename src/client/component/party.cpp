@@ -441,6 +441,13 @@ void connect_through_server_lobby(const game::net::netadr_t &addr,
       scheduler::pipeline::main, 100ms);
 }
 
+// Joining sends our stats to the server, and the game crashes if they aren't
+// loaded yet. Each game mode has its own, so switching modes loads them again.
+bool are_stats_ready() {
+  return game::live::Live_LocalClient_StorageAndStats_Ready(
+      game::com::Com_LocalClient_GetControllerIndex(game::LOCAL_CLIENT_0));
+}
+
 void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
                      const std::string_view &mapname,
                      const std::string_view &gametype,
@@ -478,23 +485,34 @@ void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
     } : std::function<void()>(connect_direct));
   };
 
-  if (ensure_networkmode_online() && game::com::Com_SessionMode_IsMode(mode)) {
+  const bool in_mode =
+      ensure_networkmode_online() && game::com::Com_SessionMode_IsMode(mode);
+  if (in_mode && are_stats_ready()) {
     connect();
     return;
   }
 
-  launch_mode(mode);
+  if (!in_mode) {
+    launch_mode(mode);
+  }
   const std::chrono::steady_clock::time_point deadline =
       std::chrono::steady_clock::now() + 15s;
   scheduler::schedule(
       [=] {
-        if (ensure_networkmode_online() &&
-            game::com::Com_SessionMode_IsMode(mode)) {
+        const bool switched = ensure_networkmode_online() &&
+                              game::com::Com_SessionMode_IsMode(mode);
+        if (switched && are_stats_ready()) {
           connect();
           return scheduler::COND_END;
         }
         if (std::chrono::steady_clock::now() < deadline) {
           return scheduler::COND_CONTINUE;
+        }
+        if (switched) {
+          printf("Connect failed: Your stats did not load in time.\n");
+          toast::show("Connect failed", "Your stats haven't loaded. Try again.",
+                      "t7_icon_connect_overlays");
+          return scheduler::COND_END;
         }
         printf("Connect failed: Could not switch to the server's game mode.\n");
         toast::show("Connect failed", "Could not switch to the server's mode",
