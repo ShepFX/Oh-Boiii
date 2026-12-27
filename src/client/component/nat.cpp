@@ -221,8 +221,9 @@ void send_friend_publish() {
   }
   // The shared lists give a party's token and address to anyone who asks, so
   // they only hear that we're online
-  send_rendezvous(server_list::get_shared_masters(), "friendPublish",
-                  std::format("1 {} -", friend_code));
+  const std::string shared_payload = std::format("1 {} -", friend_code);
+  for (const game::net::netadr_t &master : server_list::get_shared_masters())
+    network::send(master, "friendPublish", shared_payload);
   const std::string payload = std::format(
       "2 {} {}", friend_code, party_nonce.empty() ? "-" : party_nonce);
   for (const game::net::netadr_t &master : server_list::get_private_masters())
@@ -1289,14 +1290,11 @@ void refresh_friends(const std::vector<game::XUID> &steam_ids,
                                                   .results = {},
                                                   .done = std::move(callback)});
   }
-  const std::vector<game::net::netadr_t> shared =
-      server_list::get_shared_masters();
-  const std::vector<game::net::netadr_t> private_masters =
-      server_list::get_private_masters();
+  const std::vector<game::net::netadr_t> masters =
+      server_list::get_master_servers();
   for (const game::XUID steam_id : pending) {
     const std::string payload = std::format("1 {} {}", request, steam_id);
-    send_rendezvous(shared, "friendLookup", payload);
-    for (const game::net::netadr_t &master : private_masters)
+    for (const game::net::netadr_t &master : masters)
       network::send(master, "friendLookup", payload);
   }
 
