@@ -115,6 +115,11 @@ void scr_get_num_expected_players() {
 void sv_execute_client_messages_stub(game::sv::client_s *client,
                                      game::net::msg::msg_t *msg) {
   if ((client->reliableSequence - client->reliableAcknowledge) < 0) {
+    game::com::Com_Printf(
+        game::consoleChannel_e::CHANNEL_DONT_FILTER,
+        game::consoleLabel_e::DEFAULT,
+        "Dropping client '%s': confirmed command %d, but only %d were sent\n",
+        client->name, client->reliableAcknowledge, client->reliableSequence);
     client->reliableAcknowledge = client->reliableSequence;
     game::sv::SV_DropClient(client, "EXE_LOSTRELIABLECOMMANDS", true, true);
     return;
