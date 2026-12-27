@@ -468,6 +468,16 @@ void issue_challenge(const game::net::netadr_t &target,
 }
 
 bool find_challenge(const game::net::netadr_t &target, challenge_t &challenge) {
+  // Our own player joining a game we run, which includes the one behind the
+  // main menu. No challenge reaches them, as we only send those over the
+  // network. The game marks an address like this only for its own packets, so
+  // what our player signed is all there is to check against.
+  if (target.type == game::net::netadrtype_t::LOOPBACK) {
+    const std::scoped_lock lock(latest_challenge_mutex);
+    memcpy(challenge, latest_challenge, std::size(challenge));
+    return true;
+  }
+
   bool found = false;
   issued_challenges.if_contains(
       challenge_owner(target),
