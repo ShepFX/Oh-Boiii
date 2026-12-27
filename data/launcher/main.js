@@ -309,79 +309,167 @@
     return str;
   }
 
-  function convertBBCodeToHtml(str) {
-    if (!str) return "";
-    var s = escapeHtml(fixMojibake(str));
-    // Headings
-    s = s.replace(/\[h1\](.*?)\[\/h1\]/gi, '<h3 class="bb-h1">$1</h3>');
-    s = s.replace(/\[h2\](.*?)\[\/h2\]/gi, '<h4 class="bb-h2">$1</h4>');
-    s = s.replace(/\[h3\](.*?)\[\/h3\]/gi, '<h5 class="bb-h3">$1</h5>');
-    // Inline formatting
-    s = s.replace(/\[b\]([\s\S]*?)\[\/b\]/gi, "<strong>$1</strong>");
-    s = s.replace(/\[u\]([\s\S]*?)\[\/u\]/gi, "<u>$1</u>");
-    s = s.replace(/\[i\]([\s\S]*?)\[\/i\]/gi, "<em>$1</em>");
-    s = s.replace(/\[strike\]([\s\S]*?)\[\/strike\]/gi, "<s>$1</s>");
-    s = s.replace(
-      /\[code\]([\s\S]*?)\[\/code\]/gi,
-      '<code class="bb-code">$1</code>'
-    );
-    // Links
-    s = s.replace(
-      /\[url=(.*?)\]([\s\S]*?)\[\/url\]/gi,
-      '<a href="$1" class="bb-link" onclick="try{window.getExternal().openUrl(this.href)}catch(e){};return false;">$2</a>'
-    );
-    s = s.replace(
-      /\[url\](.*?)\[\/url\]/gi,
-      '<a href="$1" class="bb-link" onclick="try{window.getExternal().openUrl(this.href)}catch(e){};return false;">$1</a>'
-    );
-    // Images
-    s = s.replace(
-      /\[img\](.*?)\[\/img\]/gi,
-      '<img src="$1" class="bb-img" onerror="this.style.display=\'none\'">'
-    );
-    // Lists
-    s = s.replace(/\[list\]/gi, '<ul class="bb-list">');
-    s = s.replace(/\[\/list\]/gi, "</ul>");
-    s = s.replace(/\[\*\]/gi, "<li>");
-    // Misc
-    s = s.replace(/\[hr\]/gi, '<hr class="bb-hr">');
-    s = s.replace(
-      /\[spoiler\]([\s\S]*?)\[\/spoiler\]/gi,
-      '<span class="bb-spoiler">$1</span>'
-    );
-    s = s.replace(/\[noparse\]([\s\S]*?)\[\/noparse\]/gi, "$1");
-    s = s.replace(
-      /\[previewyoutube=(\w+)[^\]]*\][\s\S]*?\[\/previewyoutube\]/gi,
-      '<a href="https://youtube.com/watch?v=$1" class="bb-link" onclick="try{window.getExternal().openUrl(this.href)}catch(e){};return false;">[YouTube Video]</a>'
-    );
-    // Color & size tags
-    s = s.replace(
-      /\[color=(#?[a-zA-Z0-9]+)\]([\s\S]*?)\[\/color\]/gi,
-      '<span style="color:$1;">$2</span>'
-    );
-    s = s.replace(/\[size=(\d+)\]([\s\S]*?)\[\/size\]/gi, "");
-    // Table tags (Steam workshop uses these sometimes)
-    s = s.replace(/\[table\]/gi, '<table class="bb-table">');
-    s = s.replace(/\[\/table\]/gi, "</table>");
-    s = s.replace(/\[tr\]/gi, "<tr>");
-    s = s.replace(/\[\/tr\]/gi, "</tr>");
-    s = s.replace(/\[td\]/gi, "<td>");
-    s = s.replace(/\[\/td\]/gi, "</td>");
-    s = s.replace(/\[th\]/gi, "<th>");
-    s = s.replace(/\[\/th\]/gi, "</th>");
-    // Quote
-    s = s.replace(
-      /\[quote(?:=[^\]]*)?\]([\s\S]*?)\[\/quote\]/gi,
-      '<blockquote class="bb-quote">$1</blockquote>'
-    );
-    // Strip any remaining unknown BBCode tags
-    s = s.replace(
-      /\[\/?(?:olist|expand|previewyoutube|sharedfile|workshop)[^\]]*\]/gi,
-      ""
-    );
-    // Newlines
-    s = s.replace(/\r?\n/g, "<br>");
-    return s;
+  // Builds an element from text and other nodes. Strings are always added as
+  // text, so names and titles from mods can't add markup of their own.
+  function createNode(tag, className, children) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    children = children || [];
+    for (var i = 0; i < children.length; i++) {
+      var child = children[i];
+      node.appendChild(
+        typeof child === "string" ? document.createTextNode(child) : child
+      );
+    }
+    return node;
+  }
+
+  function webUrl(str) {
+    var url = String(str || "").replace(/^[\s"']+|[\s"']+$/g, "");
+    return /^https?:\/\/[^\s"'<>\\]+$/i.test(url) ? url : "";
+  }
+
+  function createLink(url, text) {
+    var link = createNode("a", "bb-link", text ? [text] : []);
+    link.href = url;
+    link.onclick = function () {
+      try {
+        getExternal().openUrl(url);
+      } catch (e) {}
+      return false;
+    };
+    return link;
+  }
+
+  var BB_ELEMENTS = {
+    h1: ["h3", "bb-h1"],
+    h2: ["h4", "bb-h2"],
+    h3: ["h5", "bb-h3"],
+    b: ["strong"],
+    u: ["u"],
+    i: ["em"],
+    strike: ["s"],
+    code: ["code", "bb-code"],
+    list: ["ul", "bb-list"],
+    olist: ["ol", "bb-list"],
+    spoiler: ["span", "bb-spoiler"],
+    quote: ["blockquote", "bb-quote"],
+    table: ["table", "bb-table"],
+    tr: ["tr"],
+    td: ["td"],
+    th: ["th"],
+  };
+
+  // Shows a Workshop description. Anyone can write one, so it is built from
+  // elements rather than HTML, and only web addresses become links or images.
+  function renderBBCode(container, str) {
+    container.textContent = "";
+    var text = fixMojibake(str).replace(/\r\n?/g, "\n");
+    var stack = [{ tag: "", node: container }];
+    var tagPattern = /\[(\/?)([a-z][a-z0-9]*|\*)(?:=([^\]]*))?([^\]]*)\]/gi;
+    var last = 0;
+    var match;
+
+    function top() {
+      return stack[stack.length - 1].node;
+    }
+
+    function addText(value) {
+      var lines = value.split("\n");
+      for (var i = 0; i < lines.length; i++) {
+        if (i > 0) top().appendChild(document.createElement("br"));
+        if (lines[i]) top().appendChild(document.createTextNode(lines[i]));
+      }
+    }
+
+    function open(tag, node) {
+      top().appendChild(node);
+      stack.push({ tag: tag, node: node });
+    }
+
+    function close(tag) {
+      for (var i = stack.length - 1; i > 0; i--) {
+        // A new item ends the last one in its own list, not in an outer list
+        if (tag === "*" && /^o?list$/.test(stack[i].tag)) return;
+        if (stack[i].tag === tag) {
+          stack.length = i;
+          return;
+        }
+      }
+    }
+
+    // Takes everything up to the closing tag as plain text
+    function takeUntilClose(tag) {
+      var closing = new RegExp("\\[\\/" + tag + "\\]", "i").exec(
+        text.substr(tagPattern.lastIndex)
+      );
+      if (!closing) return null;
+      var start = tagPattern.lastIndex;
+      last = tagPattern.lastIndex = start + closing.index + closing[0].length;
+      return text.substr(start, closing.index);
+    }
+
+    while ((match = tagPattern.exec(text))) {
+      addText(text.substring(last, match.index));
+      last = tagPattern.lastIndex;
+      var closes = match[1] === "/";
+      var tag = match[2].toLowerCase();
+      var value = match[3];
+
+      if (match[4] && tag !== "table") {
+        // Just words in brackets, such as "[I think so]"
+        addText(match[0]);
+      } else if (closes) {
+        close(tag);
+      } else if (tag === "*") {
+        close("*");
+        open("*", document.createElement("li"));
+      } else if (tag === "hr") {
+        top().appendChild(createNode("hr", "bb-hr"));
+      } else if (tag === "noparse") {
+        addText(takeUntilClose(tag) || "");
+      } else if (tag === "img") {
+        var source = webUrl(takeUntilClose(tag));
+        if (source) {
+          var image = createNode("img", "bb-img");
+          image.onerror = function () {
+            this.style.display = "none";
+          };
+          image.src = source;
+          top().appendChild(image);
+        }
+      } else if (tag === "previewyoutube") {
+        takeUntilClose(tag);
+        var video = /^[\w-]+/.exec(value || "");
+        if (video)
+          top().appendChild(
+            createLink(
+              "https://youtube.com/watch?v=" + video[0],
+              "[YouTube Video]"
+            )
+          );
+      } else if (tag === "url" && value === undefined) {
+        var address = takeUntilClose(tag) || "";
+        if (webUrl(address)) {
+          top().appendChild(createLink(webUrl(address), address));
+        } else {
+          addText(address);
+        }
+      } else if (tag === "url") {
+        var target = webUrl(value.split(" ")[0]);
+        open(tag, target ? createLink(target) : document.createElement("span"));
+      } else if (tag === "color") {
+        var colored = document.createElement("span");
+        if (/^#?[a-z0-9]+$/i.test(value || "")) colored.style.color = value;
+        open(tag, colored);
+      } else if (BB_ELEMENTS.hasOwnProperty(tag)) {
+        open(tag, createNode(BB_ELEMENTS[tag][0], BB_ELEMENTS[tag][1]));
+      } else if (!/^(size|expand|sharedfile|workshop)$/.test(tag)) {
+        // Not a tag Steam uses, so the author meant the brackets
+        addText(match[0]);
+      }
+    }
+    addText(text.substr(last));
   }
 
   function stripBBCode(str) {
@@ -738,7 +826,14 @@
     var t = document.getElementById("confirmPopupTitle");
     var b = document.getElementById("confirmPopupBody");
     if (t) t.textContent = title || "Confirm";
-    if (b) b.innerHTML = body || "";
+    if (b) {
+      b.textContent = "";
+      b.appendChild(
+        body && body.nodeType
+          ? body
+          : document.createTextNode(String(body || ""))
+      );
+    }
     document.getElementById("confirmPopupConfirm").textContent =
       confirmLabel || "Confirm";
     popup.classList.add("active");
@@ -1345,7 +1440,8 @@
       modalSubsHtml +
       modalSizeHtml;
 
-    workshopModalDescription.innerHTML = convertBBCodeToHtml(
+    renderBBCode(
+      workshopModalDescription,
       item.description || "No description available."
     );
     workshopModalViewBtn.onclick = function () {
@@ -1476,7 +1572,8 @@
       modalSubsHtml +
       modalSizeHtml;
 
-    libraryModalDescription.innerHTML = convertBBCodeToHtml(
+    renderBBCode(
+      libraryModalDescription,
       item.description || "No description available."
     );
 
@@ -1496,7 +1593,7 @@
     libraryModalOpenBtn.onclick = function () {
       if (item.path) {
         try {
-          getExternal().openUrl(item.path);
+          getExternal().openFolder(item.path);
         } catch (e) {}
       }
     };
@@ -1692,7 +1789,7 @@
       var ex = getExternal();
       if (!ex || !ex.workshopDownload) return;
       var libraryItem = findLibraryItem(id);
-      var name = escapeHtml(
+      var name = String(
         (libraryItem && (libraryItem.name || libraryItem.folder)) ||
           displayName ||
           id
@@ -1703,9 +1800,10 @@
           if (libraryItem && libraryItem.needsUpdate) {
             showConfirm(
               "Update available",
-              "<strong>" +
-                name +
-                "</strong> is installed and a newer version is on the Workshop. Update it now?",
+              createNode("p", "", [
+                createNode("strong", "", [name]),
+                " is installed and a newer version is on the Workshop. Update it now?",
+              ]),
               function () {
                 doStartWorkshopDownload(id, displayName, true);
               },
@@ -1714,9 +1812,10 @@
           } else {
             showConfirm(
               "Already installed",
-              "<strong>" +
-                name +
-                "</strong> is already installed. Download it again to get the latest version or repair missing files?",
+              createNode("p", "", [
+                createNode("strong", "", [name]),
+                " is already installed. Download it again to get the latest version or repair missing files?",
+              ]),
               function () {
                 doStartWorkshopDownload(id, displayName, true);
               },
@@ -1985,7 +2084,7 @@
   progressOpenFolder.onclick = function () {
     if (_workshopDownloadFolder && _workshopDownloadFolder.length > 0) {
       try {
-        getExternal().openUrl(_workshopDownloadFolder);
+        getExternal().openFolder(_workshopDownloadFolder);
       } catch (e) {}
     }
   };
@@ -2389,10 +2488,11 @@
             showMessage("Remove", "Cannot remove: folder name is missing.");
             return;
           }
-          var rb =
-            "Remove <strong>" +
-            (itemName || folderName).replace(/</g, "&lt;") +
-            "</strong> from your game folder?";
+          var rb = createNode("p", "", [
+            "Remove ",
+            createNode("strong", "", [String(itemName || folderName)]),
+            " from your game folder?",
+          ]);
           showConfirm("Remove workshop item", rb, function () {
             var ex = getExternal();
             if (!ex) {
@@ -2525,31 +2625,31 @@
 
   document.getElementById("deleteAllModsBtn").onclick = function () {
     var items = modsItemsCache || [];
-    var lh =
-      '<p style="margin:0 0 8px 0;">Remove <strong>' +
-      items.length +
-      "</strong> workshop item" +
-      (items.length !== 1 ? "s" : "") +
-      " from your game folder? This cannot be undone.</p>";
+    var lh = createNode("div", "", [
+      createNode("p", "", [
+        "Remove ",
+        createNode("strong", "", [String(items.length)]),
+        " workshop item" +
+          (items.length !== 1 ? "s" : "") +
+          " from your game folder? This cannot be undone.",
+      ]),
+    ]);
     if (items.length > 0) {
-      lh += '<ul class="confirm-item-list">';
+      var itemList = createNode("ul", "confirm-item-list");
       for (var ci = 0; ci < items.length; ci++) {
         var cItem = items[ci];
-        var cName = (cItem.name || cItem.folder || "Unknown").replace(
-          /</g,
-          "&lt;"
-        );
         var cSz2 =
           parseInt(cItem.localSize, 10) || parseInt(cItem.file_size, 10) || 0;
-        var cSzStr = cSz2 > 0 ? formatSize(cSz2) : "";
-        lh +=
-          '<li><span class="item-name">' +
-          cName +
-          "</span>" +
-          (cSzStr ? '<span class="item-size">' + cSzStr + "</span>" : "") +
-          "</li>";
+        var row = createNode("li", "", [
+          createNode("span", "item-name", [
+            String(cItem.name || cItem.folder || "Unknown"),
+          ]),
+        ]);
+        if (cSz2 > 0)
+          row.appendChild(createNode("span", "item-size", [formatSize(cSz2)]));
+        itemList.appendChild(row);
       }
-      lh += "</ul>";
+      lh.appendChild(itemList);
     }
     showConfirm("Delete all mods", lh, function () {
       var ex = getExternal();
@@ -4283,7 +4383,7 @@
     workshopProgressFolder.onclick = function () {
       if (_workshopDownloadFolder && _workshopDownloadFolder.length > 0) {
         try {
-          getExternal().openUrl(_workshopDownloadFolder);
+          getExternal().openFolder(_workshopDownloadFolder);
         } catch (e) {}
       }
     };
@@ -4348,15 +4448,12 @@
     var html = "";
     for (var i = 0; i < _friendsData.length; i++) {
       var f = _friendsData[i];
-      var sid = f.steam_id !== undefined ? String(f.steam_id) : "";
+      var sid = escapeHtml(f.steam_id);
       var nm = f.name || "Unknown";
       html += '<div class="friend-item" data-steamid="' + sid + '">';
       html += '<div class="friend-icon">&#128100;</div>';
       html += '<div class="friend-info">';
-      html +=
-        '<div class="friend-name">' +
-        nm.replace(/</g, "&lt;").replace(/>/g, "&gt;") +
-        "</div>";
+      html += '<div class="friend-name">' + escapeHtml(nm) + "</div>";
       html += '<div class="friend-steamid">' + sid + "</div>";
       html += "</div>";
       html +=

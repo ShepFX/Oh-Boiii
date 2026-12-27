@@ -756,6 +756,14 @@ std::string path_to_file_url(const std::filesystem::path &path) {
   return url;
 }
 
+bool is_web_url(const std::string &url) {
+  const std::string lower = utils::string::to_lower(url);
+  return (lower.starts_with("https://") || lower.starts_with("http://")) &&
+         std::ranges::none_of(url, [](const unsigned char c) {
+           return c <= ' ' || c == '"' || c == '\\' || c == 0x7F;
+         });
+}
+
 struct mode_info {
   const char *prefix;
   const char *key;
@@ -1446,8 +1454,37 @@ bool run() {
           if (!param.is_string())
             return {};
 
+          // Windows opens programs and files the same way, and these addresses
+          // can come from a Workshop description
           const std::string url = param.get_string();
+          if (!is_web_url(url))
+            return {};
+
           ShellExecuteA(nullptr, "open", url.data(), nullptr, nullptr,
+                        SW_SHOWNORMAL);
+
+          return {};
+        });
+
+    window.get_html_frame()->register_callback(
+        "openFolder",
+        [](const std::vector<html_argument> &params) -> CComVariant {
+          if (params.empty() || !params[0].is_string())
+            return {};
+
+          // Explorer is named here so that the path can only ever be shown as a
+          // folder. Network paths are refused, as opening one signs in to that
+          // computer.
+          const std::string path = params[0].get_string();
+          const std::filesystem::path folder(
+              std::u8string(path.begin(), path.end()));
+          std::error_code ec;
+          const bool on_drive = folder.root_name().native().size() == 2;
+          if (!folder.is_absolute() || !on_drive ||
+              !std::filesystem::is_directory(folder, ec))
+            return {};
+
+          ShellExecuteW(nullptr, L"explore", folder.c_str(), nullptr, nullptr,
                         SW_SHOWNORMAL);
 
           return {};
