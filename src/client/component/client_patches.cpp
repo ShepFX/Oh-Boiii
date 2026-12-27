@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <loader/component_loader.hpp>
 #include <optional>
+#include <string_view>
 
 #include "client_patches.hpp"
 #include "command.hpp"
@@ -106,36 +107,60 @@ loading_stage get_loading_stage() {
   return stage;
 }
 
-// Shows where the time goes when a join is slow
-void log_loading_stage() {
-  static loading_stage last_stage;
-  static std::chrono::steady_clock::time_point last_change =
-      std::chrono::steady_clock::now();
+// Shows where the time goes when a join is slow. It only runs from the start of
+// a map load until the match is active, so it can't affect the game's startup
+struct loading_log {
+  bool running{};
+  bool left_last_match{};
+  loading_stage last_stage;
+  std::chrono::steady_clock::time_point last_change;
+};
 
+loading_log current_loading_log;
+
+bool log_loading_stage() {
+  loading_log &log = current_loading_log;
   const loading_stage stage = get_loading_stage();
-  if (stage == last_stage) {
-    return;
+  // A map change starts while the last match is still active
+  if (stage.state != game::connstate_t::ACTIVE) {
+    log.left_last_match = true;
   }
 
-  const std::chrono::steady_clock::time_point now =
-      std::chrono::steady_clock::now();
-  printf("[ Connect ] Stage %s, files %s, textures %s, waiting for video %s, "
-         "%lld ms after the last change\n",
-         game::serialize(stage.state),
-         stage.files_loading ? "loading" : "ready",
-         stage.textures_loaded ? "ready" : "loading",
-         stage.waiting_for_video ? "yes" : "no",
-         static_cast<long long>(
-             std::chrono::duration_cast<std::chrono::milliseconds>(now -
-                                                                   last_change)
-                 .count()));
-  last_stage = stage;
-  last_change = now;
+  if (stage != log.last_stage) {
+    const std::chrono::steady_clock::time_point now =
+        std::chrono::steady_clock::now();
+    printf("[ Connect ] Stage %s, files %s, textures %s, waiting for video %s, "
+           "%lld ms after the last change\n",
+           game::serialize(stage.state),
+           stage.files_loading ? "loading" : "ready",
+           stage.textures_loaded ? "ready" : "loading",
+           stage.waiting_for_video ? "yes" : "no",
+           static_cast<long long>(
+               std::chrono::duration_cast<std::chrono::milliseconds>(
+                   now - log.last_change)
+                   .count()));
+    log.last_stage = stage;
+    log.last_change = now;
+  }
+
+  if (log.left_last_match && stage.state == game::connstate_t::ACTIVE) {
+    log.running = false;
+    return scheduler::COND_END;
+  }
+  return scheduler::COND_CONTINUE;
 }
 
-void watch_loading() {
-  log_loading_stage();
-  stop_intro_when_loaded();
+void start_loading_log() {
+  scheduler::once(
+      [] {
+        const bool was_running = current_loading_log.running;
+        current_loading_log = {.running = true,
+                               .last_change = std::chrono::steady_clock::now()};
+        if (!was_running) {
+          scheduler::schedule(log_loading_stage, scheduler::pipeline::main);
+        }
+      },
+      scheduler::pipeline::main);
 }
 
 // Playlist matches throw away gametype settings that change mid-match, but a
@@ -150,6 +175,10 @@ void preload_map_stub(game::LocalClientNum_t local_client_num,
                       const char *mapname, const char *gametype) {
   game::com::gts::Com_GametypeSettings_SetGametype(gametype, true);
   watch_intro();
+  // The menus run on a map of their own
+  if (mapname && std::string_view(mapname) != "core_frontend") {
+    start_loading_log();
+  }
   preload_map_hook.invoke(local_client_num, mapname, gametype);
 }
 
@@ -667,7 +696,7 @@ public:
     utils::hook::nop(game::select(0x1422BBB28, 0x0), 6);
 
     preload_map_hook.create(game::cl::CL_PreloadMap, preload_map_stub);
-    scheduler::loop(watch_loading, scheduler::pipeline::main);
+    scheduler::loop(stop_intro_when_loaded, scheduler::pipeline::main);
     utils::hook::call(game::com::gts::_Com_GametypeSettings_Read.offset(0x159),
                       is_playlist_game_mode_stub);
     utils::hook::call(game::com::gts::_Com_GametypeSettings_Read2.offset(0x17B),
