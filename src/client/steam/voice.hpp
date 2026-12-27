@@ -24,6 +24,8 @@ inline constexpr auto PLAYBACK_CHANNEL_COUNT = 2;
 inline constexpr auto ENCODING_BUFFER_SIZE = 0x2000;
 inline constexpr auto FRAME_SIZE = 0x3C0;
 inline constexpr auto MAX_QUEUED_FRAMES = 5;
+// More than a full lobby has speakers
+inline constexpr auto MAX_DECODERS = 64;
 inline constexpr auto MAX_FRAME_SIZE = (FRAME_SIZE * 6);
 inline constexpr auto MAX_DECODED_RECORDING_SIZE =
     (MAX_FRAME_SIZE * RECORDING_CHANNEL_COUNT);
@@ -32,6 +34,11 @@ inline constexpr auto MAX_DECODED_PLAYBACK_SIZE =
 
 std::vector<std::string> InputDevices();
 void KeepMixerVolume();
+
+// Whose voice this thread is handling, or 0. Steam's interface doesn't say, but
+// every speaker needs a decoder of their own.
+void SetSpeaker(uint64_t xuid);
+uint64_t GetSpeaker();
 
 struct VoicePacket {
   uint64_t userId{0};

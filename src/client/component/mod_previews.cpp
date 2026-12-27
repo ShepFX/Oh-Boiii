@@ -12,7 +12,8 @@
 #include <utils/image.hpp>
 #include <utils/io.hpp>
 
-#include <semaphore>
+#include <condition_variable>
+#include <deque>
 
 #include <game/impl/ugc/ugc.hpp>
 
@@ -42,7 +43,15 @@ struct preview {
 };
 
 std::mutex previews_mutex;
-std::counting_semaphore<> download_slots{2};
+
+struct request {
+  std::string ugc_name;
+  std::filesystem::path folder;
+};
+constexpr size_t MAX_WORKERS = 2;
+std::condition_variable request_added;
+std::deque<request> requests;
+size_t workers = 0;
 typedef std::unordered_map<std::string, std::unique_ptr<preview>> previewMap_t;
 previewMap_t previews;
 
@@ -120,6 +129,31 @@ bool cache_preview(const std::string &ugc_name,
   return false;
 }
 
+void work() {
+  while (true) {
+    request next;
+    {
+      std::unique_lock lock(previews_mutex);
+      request_added.wait(lock, [] { return !requests.empty(); });
+      next = std::move(requests.front());
+      requests.pop_front();
+    }
+
+    bool cached = false;
+    try {
+      const std::filesystem::path path = cached_preview_path(next.ugc_name);
+      cached = std::filesystem::exists(path) ||
+               cache_preview(next.ugc_name, next.folder, path);
+    } catch (const std::exception &) {
+      // Shown without a picture
+    }
+    const std::scoped_lock lock(previews_mutex);
+    previews[next.ugc_name]->state =
+        cached ? preview_state::downloaded : preview_state::missing;
+  }
+}
+
+// Needs the lock on previews_mutex
 void request_download(const std::string &ugc_name,
                       const std::filesystem::path &folder = {}) {
   std::unique_ptr<preview> &entry = previews[ugc_name];
@@ -127,17 +161,12 @@ void request_download(const std::string &ugc_name,
     entry = std::make_unique<preview>();
     entry->image_name = std::string(IMAGE_PREFIX) + ugc_name;
     // Not on the async pipeline: these downloads would block the server list
-    std::thread([ugc_name, folder] {
-      download_slots.acquire();
-      const std::filesystem::path path = cached_preview_path(ugc_name);
-      std::error_code error;
-      const bool cached = std::filesystem::exists(path, error) ||
-                          cache_preview(ugc_name, folder, path);
-      download_slots.release();
-      std::scoped_lock lock(previews_mutex);
-      previews[ugc_name]->state =
-          cached ? preview_state::downloaded : preview_state::missing;
-    }).detach();
+    requests.push_back({ugc_name, folder});
+    if (workers < MAX_WORKERS) {
+      ++workers;
+      std::thread(work).detach();
+    }
+    request_added.notify_one();
   }
 }
 
@@ -174,12 +203,20 @@ std::filesystem::path item_folder(const game::ugc::UGCItem &item) {
 
 // Maps too, so the workshop menu can show every installed item instantly
 void request_installed_items() {
+  if (!game::com::Com_IsRunningUILevel()) {
+    return;
+  }
   std::scoped_lock lock(previews_mutex);
+  const auto request_new = [](const game::ugc::UGCItem &item) {
+    if (!previews.contains(item.publisherId)) {
+      request_download(item.publisherId, item_folder(item));
+    }
+  };
   for (const game::ugc::UGCItem &item : game::ugc::modsPool.iter()) {
-    request_download(item.publisherId, item_folder(item));
+    request_new(item);
   }
   for (const game::ugc::UGCItem &item : game::ugc::usermapsPool.iter()) {
-    request_download(item.publisherId, item_folder(item));
+    request_new(item);
   }
 }
 

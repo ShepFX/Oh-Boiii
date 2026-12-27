@@ -8,7 +8,6 @@
 #include <charconv>
 #include <fstream>
 #include <optional>
-#include <vector>
 
 namespace utils::http {
 namespace {
@@ -213,6 +212,16 @@ void file_server::announce(const std::string &name) {
   this->files_.try_emplace(name, nullptr);
 }
 
+bool file_server::withdraw(const std::string &name) {
+  const std::scoped_lock lock(this->files_mutex_);
+  const auto entry = this->files_.find(name);
+  if (entry == this->files_.end() || entry->second) {
+    return false;
+  }
+  this->files_.erase(entry);
+  return true;
+}
+
 void file_server::accept_connections() {
   while (this->running_) {
     sockaddr_in address{};
@@ -248,6 +257,12 @@ void file_server::accept_connections() {
     setsockopt(accepted, SOL_SOCKET, SO_SNDTIMEO,
                reinterpret_cast<const char *>(&SEND_TIMEOUT_MS),
                sizeof(SEND_TIMEOUT_MS));
+
+    // Otherwise the end of each file can wait for the player to confirm the
+    // rest
+    const BOOL no_delay = TRUE;
+    setsockopt(accepted, IPPROTO_TCP, TCP_NODELAY,
+               reinterpret_cast<const char *>(&no_delay), sizeof(no_delay));
 
     connection &client = this->connections_.emplace_back();
     client.socket = accepted;
@@ -383,38 +398,47 @@ bool file_server::respond(const socket_t socket, const request &request) {
             std::to_string(file->size) + "\r\n";
   }
 
-  return this->send_all(socket, make_header(status, range.length, extra,
-                                            request.keep_alive)) &&
-         (head || this->send_file(socket, *file, range.first, range.length));
+  std::string header =
+      make_header(status, range.length, extra, request.keep_alive);
+  return head ? this->send_all(socket, header)
+              : this->send_file(socket, std::move(header), *file, range.first,
+                                range.length);
 }
 
-bool file_server::send_file(const socket_t socket, const hosted_file &file,
-                            const uint64_t first, uint64_t length) {
+// The header goes out together with the start of the file, so a small file fits
+// in one packet
+bool file_server::send_file(const socket_t socket, std::string header,
+                            const hosted_file &file, const uint64_t first,
+                            uint64_t length) {
   if (file.path.empty()) {
     this->wait_for_bandwidth(static_cast<size_t>(length));
-    return this->send_all(socket, std::string_view(file.content)
-                                      .substr(static_cast<size_t>(first),
-                                              static_cast<size_t>(length)));
+    header.append(file.content, static_cast<size_t>(first),
+                  static_cast<size_t>(length));
+    return this->send_all(socket, header);
   }
 
   std::ifstream stream(file.path, std::ios::binary);
   stream.seekg(static_cast<std::streamoff>(first));
 
-  std::vector<char> chunk(CHUNK_SIZE);
-  while (length > 0 && this->running_) {
+  std::string chunk = std::move(header);
+  do {
+    const size_t header_size = chunk.size();
     const size_t wanted =
-        static_cast<size_t>(std::min<uint64_t>(length, chunk.size()));
-    stream.read(chunk.data(), static_cast<std::streamsize>(wanted));
+        static_cast<size_t>(std::min<uint64_t>(length, CHUNK_SIZE));
+    chunk.resize(header_size + wanted);
+    stream.read(chunk.data() + header_size,
+                static_cast<std::streamsize>(wanted));
     if (static_cast<size_t>(stream.gcount()) != wanted) {
       // The file changed on disk. Closing early tells the client it's cut off
       return false;
     }
     this->wait_for_bandwidth(wanted);
-    if (!this->send_all(socket, {chunk.data(), wanted})) {
+    if (!this->send_all(socket, chunk)) {
       return false;
     }
+    chunk.clear();
     length -= wanted;
-  }
+  } while (length > 0 && this->running_);
   return length == 0;
 }
 

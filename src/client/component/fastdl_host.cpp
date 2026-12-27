@@ -21,7 +21,10 @@
 // with the same number as the game's UDP port
 namespace fastdl {
 namespace {
-constexpr std::chrono::minutes RESCAN_INTERVAL{1};
+constexpr std::chrono::seconds RESCAN_INTERVAL{60};
+constexpr std::chrono::seconds RETRY_INTERVAL{5};
+// Players stop waiting after this many failures in a row
+constexpr int MAX_FAILURES = 3;
 
 game::EngineDependentDvarMut sv_wwwPort;
 game::EngineDependentDvarMut sv_wwwMaxRate;
@@ -82,11 +85,25 @@ std::vector<local_file> list_files(const std::filesystem::path &root,
   return files;
 }
 
-std::string share(const shared_folder &folder, hash_cache &hashes,
-                  const std::stop_token &stop, const std::string &previous) {
+struct share_state {
+  std::string manifest;
+  int failures{};
+};
+
+// Returns false if it should be tried again soon
+bool share(const shared_folder &folder, hash_cache &hashes,
+           const std::stop_token &stop, share_state &state) {
+  const std::string manifest_name = folder.remote_path + "/manifest.json";
   std::set<std::string> skipped;
   std::vector<local_file> files = list_files(folder.root, skipped);
-  if (previous.empty()) {
+  if (files.empty()) {
+    if (server.withdraw(manifest_name)) {
+      printf("[ FastDL ] %s has no files that players can download\n",
+             folder.remote_path.c_str());
+    }
+    return true;
+  }
+  if (state.manifest.empty() && state.failures == 0) {
     uint64_t size = 0;
     for (const local_file &file : files) {
       size += file.info.size;
@@ -108,34 +125,44 @@ std::string share(const shared_folder &folder, hash_cache &hashes,
   for (local_file &file : files) {
     file.info.sha1 = hashes.get(file.path, stop);
     if (stop.stop_requested()) {
-      return previous;
+      return true;
     }
     if (file.info.sha1.empty()) {
-      // Being written to right now. The next scan gets it.
-      printf("[ FastDL ] Can't read %s, trying again later\n",
-             file.info.name.c_str());
-      return previous;
+      // Most likely being written to right now
+      ++state.failures;
+      if (state.failures <= MAX_FAILURES) {
+        printf("[ FastDL ] Can't read %s, trying again later\n",
+               file.info.name.c_str());
+      }
+      if (state.failures < MAX_FAILURES) {
+        return false;
+      }
+      // Players shouldn't wait for something that may never be ready
+      if (server.withdraw(manifest_name)) {
+        printf("[ FastDL ] Players can't download %s until that's fixed\n",
+               folder.remote_path.c_str());
+      }
+      return true;
     }
     file.info.name = prefix + file.info.name;
     manifest.push_back(file.info);
   }
-  if (manifest.empty()) {
-    return previous;
-  }
+  state.failures = 0;
 
   std::string json = write_manifest(manifest);
-  if (json != previous) {
+  if (json != state.manifest) {
     for (const local_file &file : files) {
       server.publish(
           folder.remote_path + "/" + file.info.name,
           {.path = file.path, .content = {}, .size = file.info.size});
     }
-    server.publish(folder.remote_path + "/manifest.json",
+    server.publish(manifest_name,
                    {.path = {}, .content = json, .size = json.size()});
     printf("[ FastDL ] %s is ready for players to download\n",
            folder.remote_path.c_str());
+    state.manifest = std::move(json);
   }
-  return json;
+  return true;
 }
 
 // For servers that put their files on a website of their own
@@ -165,22 +192,24 @@ void work(const std::stop_token &stop) {
   hash_cache hashes(game::get_game_path() / "boiii_players" / "user" /
                     "fastdl_server_hashes.json");
   // By remote path
-  std::unordered_map<std::string, std::string> manifests;
+  std::unordered_map<std::string, share_state> states;
+  bool retry = false;
   while (!stop.stop_requested()) {
     std::vector<shared_folder> current;
     bool write = false;
     {
       std::unique_lock lock(folders_mutex);
-      folders_changed.wait_for(lock, stop, RESCAN_INTERVAL,
+      folders_changed.wait_for(lock, stop,
+                               retry ? RETRY_INTERVAL : RESCAN_INTERVAL,
                                [] { return rescan_requested; });
       rescan_requested = false;
       write = std::exchange(write_requested, false);
       current = folders;
     }
+    retry = false;
     if (server.is_running()) {
       for (const shared_folder &folder : current) {
-        std::string &manifest = manifests[folder.remote_path];
-        manifest = share(folder, hashes, stop, manifest);
+        retry |= !share(folder, hashes, stop, states[folder.remote_path]);
       }
     }
     if (write) {
@@ -249,11 +278,29 @@ void update_server() {
                               1024);
 }
 
+// What find_loaded_content depends on, without going to the disk for it
+std::string loaded_content_key() {
+  const game::ugc::UGCItem &mod = *game::ugc::active_mod;
+  const game::ugc::UGCItem &usermap = *game::ugc::active_usermap;
+  return std::format("{}\n{}\n{}\n{}\n{}", mod.publisherId,
+                     mod.absolutePathZoneFiles, usermap.internalName,
+                     usermap.publisherId, usermap.absolutePathZoneFiles);
+}
+
 void update() {
   const bool was_running = hosted_port() != 0;
   update_server();
 
+  static std::optional<std::string> last_key;
+  std::string key = loaded_content_key();
+  if (key == last_key && was_running == (hosted_port() != 0)) {
+    return;
+  }
+
   std::vector<shared_folder> loaded = find_loaded_content();
+  // Nothing found is either a stock map, which is quick to tell, or a folder
+  // that's worth another look
+  last_key = loaded.empty() ? std::nullopt : std::optional(std::move(key));
   const std::lock_guard lock(folders_mutex);
   if (loaded == folders && was_running == (hosted_port() != 0)) {
     return;

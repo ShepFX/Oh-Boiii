@@ -20,7 +20,10 @@ extern LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg,
 namespace imgui_overlay {
 namespace {
 utils::hook::detour present_hook{};
-bool imgui_initialized{false};
+// The game may still be drawing on another thread while we shut down
+std::timed_mutex overlay_mutex;
+bool shut_down{false};
+std::atomic_bool imgui_initialized{false};
 HWND game_hwnd{nullptr};
 WNDPROC original_wndproc{nullptr};
 
@@ -327,8 +330,12 @@ LRESULT CALLBACK wndproc_stub(HWND hwnd, UINT msg, WPARAM wparam,
   return CallWindowProcA(original_wndproc, hwnd, msg, wparam, lparam);
 }
 
-HRESULT __stdcall present_stub(IDXGISwapChain *swap_chain, UINT sync_interval,
-                               UINT flags) {
+void draw_overlay(IDXGISwapChain *swap_chain) {
+  const std::scoped_lock lock(overlay_mutex);
+  if (shut_down) {
+    return;
+  }
+
   if (!imgui_initialized) {
     ID3D11Device *device = nullptr;
     if (SUCCEEDED(swap_chain->GetDevice(IID_PPV_ARGS(&device)))) {
@@ -360,7 +367,9 @@ HRESULT __stdcall present_stub(IDXGISwapChain *swap_chain, UINT sync_interval,
     }
   }
 
-  if (imgui_initialized) {
+  // Building and drawing an empty frame isn't free
+  if (imgui_initialized && (downloads_ui::overlay_shows_progress() ||
+                            downloads_ui::overlay_shows_question())) {
     // Ensure DisplaySize is always correct by reading from the swap chain
     DXGI_SWAP_CHAIN_DESC sc_desc{};
     if (SUCCEEDED(swap_chain->GetDesc(&sc_desc))) {
@@ -377,7 +386,11 @@ HRESULT __stdcall present_stub(IDXGISwapChain *swap_chain, UINT sync_interval,
     ImGui::Render();
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
   }
+}
 
+HRESULT __stdcall present_stub(IDXGISwapChain *swap_chain, UINT sync_interval,
+                               UINT flags) {
+  draw_overlay(swap_chain);
   return present_hook.invoke<HRESULT>(swap_chain, sync_interval, flags);
 }
 
@@ -441,6 +454,12 @@ struct component final : client_component {
   }
 
   void pre_destroy() override {
+    // The thread that draws may have been ended half way
+    std::unique_lock lock(overlay_mutex, 1s);
+    if (!lock) {
+      return;
+    }
+    shut_down = true;
     if (imgui_initialized) {
       // Restore original WndProc before shutting down
       if (game_hwnd && original_wndproc)

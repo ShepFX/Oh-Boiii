@@ -173,6 +173,8 @@ std::vector<entry> list();
 int position(const std::string_view &id);
 std::string current_id();
 std::uint32_t generation();
+// Raises the generation, so the menu builds its list again
+void notify_changed();
 } // namespace queue
 
 struct catalog_status {

@@ -14,6 +14,9 @@ from its `mods` and `usermaps` folders or from the Steam Workshop. The first
 time, it needs a moment to go through the files. Players who join during that
 time wait for it.
 
+If a file can't be read, the console says which one. After three tries players no
+longer wait, and are offered the Steam Workshop instead.
+
 | Setting          | Default | What it does                                                          |
 | ---------------- | ------- | --------------------------------------------------------------------- |
 | `sv_wwwDownload` | `1`     | Turns downloads on or off.                                            |

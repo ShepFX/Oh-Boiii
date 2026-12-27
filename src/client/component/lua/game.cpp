@@ -506,7 +506,7 @@ luaReturnCount_e offercustommap(lua_State *luaVM) {
   static std::string offered;
   if (numeric && std::exchange(offered, id) != id) {
     scheduler::once([id] { workshop::check_valid_usermap_id(id, id, id); },
-                    scheduler::pipeline::async);
+                    scheduler::pipeline::slow);
   }
   lua_pushboolean(luaVM, numeric ? htrue : hfalse);
   return luaReturnCount_e::ONE;
