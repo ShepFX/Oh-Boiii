@@ -263,6 +263,61 @@ public:
   }
 };
 
+class bdFileID final : public bdTaskResult {
+public:
+  uint64_t file_id{};
+
+  void serialize(byte_buffer *buffer) override {
+    buffer->write_uint64(this->file_id);
+  }
+};
+
+class bdFileMetaData final : public bdTaskResult {
+public:
+  uint64_t file_id{};
+  uint32_t create_time{};
+  uint32_t modified_time{};
+  uint32_t file_size{};
+  uint64_t owner_id{};
+  std::string owner_name; // Char [64]
+  uint16_t file_slot{};
+  std::string file_name; // Char [128]
+  std::string url;       // Char [384]
+  uint16_t category{};
+  std::string metadata; // Up to 512 bytes
+  uint32_t summary_size{};
+  std::vector<std::pair<uint64_t, uint64_t>> tags;
+  uint32_t copy_count{};
+  uint64_t original_id{};
+
+  void serialize(byte_buffer *buffer) override {
+    buffer->write_uint64(this->file_id);
+    buffer->write_uint32(this->create_time);
+    buffer->write_uint32(this->modified_time);
+    buffer->write_uint32(this->file_size);
+    buffer->write_uint64(this->owner_id);
+    buffer->write_string(this->owner_name);
+    buffer->write_uint16(this->file_slot);
+    buffer->write_string(this->file_name);
+    buffer->write_string(this->url);
+    buffer->write_uint16(this->category);
+    buffer->write_blob(this->metadata);
+    buffer->write_uint32(this->summary_size);
+
+    buffer->write_array_header(10, static_cast<uint32_t>(this->tags.size() * 2),
+                               sizeof(uint64_t));
+    buffer->set_use_data_types(false);
+    for (const auto &[tag, value] : this->tags) {
+      buffer->write_uint64(tag);
+      buffer->write_uint64(value);
+    }
+    buffer->set_use_data_types(true);
+
+    buffer->write_uint32(this->copy_count);
+    buffer->write_uint64(this->original_id);
+  }
+};
+
 struct bdSockAddr final {
   bdSockAddr() : in_un(), m_family(AF_INET) {}
 

@@ -3,8 +3,8 @@
 A dedicated server can record its matches as Theater films. Only the server
 keeps them: players' PCs save nothing.
 
-**Films can't be watched yet.** The game has no way to open a film from a file,
-so that part is still to come.
+To watch one, get the file from the server's owner and put it in your own films
+folder.
 
 ## Server owners
 
@@ -32,3 +32,15 @@ each match, named after the date, time, map and mode:
 - Old films aren't deleted, so clear the folder now and then.
 
 Only Multiplayer has been tested so far. The game doesn't record the Campaign.
+
+## Players
+
+1. Put the `.demo` file in `boiii_players/user/demos` in your game folder. Make
+   the folder if it isn't there. Any file name works, as long as it ends in
+   `.demo`.
+2. Open Theater in Multiplayer or Zombies and pick the film.
+
+You need the same map as the server had, and the same mod if it used one. Only
+open films from people you trust, like any other file you download.
+
+If a film isn't listed, the console says so when it's cut off or damaged.
