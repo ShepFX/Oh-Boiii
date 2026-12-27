@@ -217,7 +217,7 @@ luaReturnCount_e delete_mod(lua_State *luaVM) {
         if (folder.filename() == "zone") {
           folder = folder.parent_path();
         }
-        if (launcher::workshop_remove_by_path(folder.string(), error)) {
+        if (launcher::workshop_remove_by_path(folder, error)) {
           lua_pushnil(luaVM);
           return luaReturnCount_e::ONE;
         }

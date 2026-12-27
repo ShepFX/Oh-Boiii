@@ -12,6 +12,7 @@
 #include "component/workshop/workshop.hpp"
 #include "html/html_window.hpp"
 #include "launcher.hpp"
+#include "launcher_tasks.hpp"
 #include "launcher_workshop.hpp"
 
 // In case of clangd compilation
@@ -31,6 +32,7 @@
 #include <rapidjson/writer.h>
 
 #include <atomic>
+#include <future>
 #include <map>
 #include <mutex>
 #include <set>
@@ -51,6 +53,16 @@ const std::filesystem::path &get_binds_file() {
   static const std::filesystem::path result =
       game::get_game_path() / "boiii_players" / "user" / "binds.cfg";
   return result;
+}
+
+// The page and the JSON it reads use UTF-8, which isn't what a path converts to
+std::string path_to_utf8(const std::filesystem::path &path) {
+  const std::u8string text = path.u8string();
+  return {text.begin(), text.end()};
+}
+
+std::filesystem::path path_from_utf8(const std::string &text) {
+  return std::u8string(text.begin(), text.end());
 }
 
 std::map<std::string, std::string> read_launcher_binds() {
@@ -123,7 +135,16 @@ std::string launcher_binds_json() {
 
 std::mutex library_list_mutex;
 std::string library_list_cache;
+uint64_t library_list_revision = 0;
+bool library_steam_reached = false;
 std::atomic<bool> library_list_loading{false};
+
+void set_library_list(std::string json, const bool steam_reached) {
+  std::lock_guard lock(library_list_mutex);
+  library_list_cache = std::move(json);
+  library_steam_reached = steam_reached;
+  ++library_list_revision;
+}
 
 std::mutex folder_picker_mutex;
 std::string folder_picker_result;
@@ -175,49 +196,64 @@ void reset_verify_status() {
   verify_changed_files.clear();
 }
 
-std::string compute_file_xxh3(const std::filesystem::path &file_path) {
+// Empty if the file can't be read or the check was cancelled
+std::optional<std::string>
+compute_file_xxh3(const std::filesystem::path &file_path) {
   std::ifstream file_stream(file_path, std::ios::binary);
   if (!file_stream.is_open())
-    return {};
-
-  file_stream.seekg(0, std::ios::end);
-  const size_t file_size = static_cast<std::size_t>(file_stream.tellg());
-  file_stream.seekg(0, std::ios::beg);
-
-  if (file_size == 0)
-    return {};
+    return std::nullopt;
 
   XXH3_state_t *state = XXH3_createState();
   if (!state)
-    return {};
-
+    return std::nullopt;
+  const auto _ = gsl_lite::finally([state] { XXH3_freeState(state); });
   XXH3_64bits_reset(state);
 
-  constexpr std::size_t read_buffer_size = 16ull * 1024ull * 1024ull; // 16MB
-  std::string buffer;
-  buffer.resize(read_buffer_size);
-
-  size_t bytes_to_read = file_size;
-  while (bytes_to_read > 0) {
-    const size_t read_size = std::min(bytes_to_read, read_buffer_size);
-    file_stream.read(buffer.data(), read_size);
-    XXH3_64bits_update(state, buffer.data(), read_size);
-    bytes_to_read -= read_size;
+  constexpr std::size_t read_buffer_size = 4ull * 1024ull * 1024ull;
+  std::string buffer(read_buffer_size, '\0');
+  while (file_stream) {
+    if (verify_cancel_requested)
+      return std::nullopt;
+    file_stream.read(buffer.data(), read_buffer_size);
+    XXH3_64bits_update(state, buffer.data(),
+                       static_cast<size_t>(file_stream.gcount()));
   }
-
-  const XXH64_hash_t hash_value = XXH3_64bits_digest(state);
-  XXH3_freeState(state);
+  if (!file_stream.eof())
+    return std::nullopt;
 
   // Output as uppercase hex in native (little-endian) byte order
-  static const char hex[] = "0123456789ABCDEF";
+  const XXH64_hash_t hash_value = XXH3_64bits_digest(state);
   std::string result;
-  result.reserve(16);
-  const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&hash_value);
-  for (int i = 0; i < 8; i++) {
-    result += hex[bytes[i] >> 4];
-    result += hex[bytes[i] & 0x0F];
+  for (const uint8_t byte :
+       std::bit_cast<std::array<uint8_t, sizeof(hash_value)>>(hash_value)) {
+    result += std::format("{:02X}", byte);
   }
   return result;
+}
+
+enum class file_state {
+  unchecked,
+  ok,
+  missing,
+  wrong_size,
+  corrupt,
+  unreadable
+};
+
+file_state check_game_file(const std::filesystem::path &file,
+                           const uint64_t expected_size,
+                           const std::string &expected_hash) {
+  std::error_code ec;
+  if (!std::filesystem::exists(file, ec))
+    return file_state::missing;
+  if (std::filesystem::file_size(file, ec) != expected_size)
+    return file_state::wrong_size;
+  if (expected_hash.empty() || expected_size == 0)
+    return file_state::ok;
+  const std::optional<std::string> hash = compute_file_xxh3(file);
+  if (!hash)
+    return file_state::unreadable;
+  return *hash == expected_hash ? file_state::ok : file_state::corrupt;
 }
 
 void verify_game_thread(const std::string &modes_csv) {
@@ -413,7 +449,51 @@ void verify_game_thread(const std::string &modes_csv) {
       }
     }
 
-    // Verify each file against disk
+    // Read several files at once, as one thread can't keep a fast drive busy
+    std::vector<file_state> states(files_to_check.size());
+    {
+      uint64_t total_bytes = 0;
+      for (const manifest_entry &fe : files_to_check)
+        total_bytes += fe.expected_size;
+
+      std::atomic<size_t> next_file{0};
+      std::atomic<size_t> checked_files{0};
+      std::atomic<uint64_t> checked_bytes{0};
+      const auto check_files = [&] {
+        for (size_t i = next_file++;
+             i < files_to_check.size() && !verify_cancel_requested;
+             i = next_file++) {
+          const manifest_entry &fe = files_to_check[i];
+          set_verify_status(
+              "Verifying (" + mode_label + ")...",
+              total_bytes ? 99.9 * static_cast<double>(checked_bytes.load()) /
+                                static_cast<double>(total_bytes)
+                          : 0.0,
+              fe.path.substr(fe.path.rfind('/') + 1) + " (" +
+                  std::to_string(checked_files.load() + 1) + "/" +
+                  std::to_string(files_to_check.size()) + ")");
+          states[i] = check_game_file(base / fe.path, fe.expected_size,
+                                      fe.expected_hash);
+          checked_bytes += fe.expected_size;
+          ++checked_files;
+        }
+      };
+
+      std::vector<std::future<void>> workers;
+      const uint32_t worker_count =
+          std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+      for (uint32_t i = 0; i < worker_count; ++i)
+        workers.push_back(std::async(std::launch::async, check_files));
+      for (std::future<void> &worker : workers)
+        worker.get();
+    }
+
+    if (verify_cancel_requested) {
+      set_verify_status("Cancelled", 0.0, "");
+      verify_running = false;
+      return;
+    }
+
     std::uint32_t total = static_cast<std::uint32_t>(files_to_check.size());
     std::uint32_t ok_count = 0;
     std::uint32_t missing_count = 0;
@@ -425,35 +505,16 @@ void verify_game_thread(const std::string &modes_csv) {
     std::vector<std::string> problematic_files;
 
     for (std::uint32_t i = 0; i < total; i++) {
-      if (verify_cancel_requested) {
-        set_verify_status("Cancelled", 0.0, "");
-        verify_running = false;
-        return;
-      }
-
       const manifest_entry &fe = files_to_check[i];
-      double pct = static_cast<double>(i) / static_cast<double>(total) * 100.0;
-
-      std::string fname = fe.path;
-      const size_t slash = fname.rfind('/');
-      if (slash != std::string::npos)
-        fname = fname.substr(slash + 1);
-      set_verify_status("Verifying (" + mode_label + ")...", pct,
-                        fname + " (" + std::to_string(i + 1) + "/" +
-                            std::to_string(total) + ")");
-
       component_stats &cs = comp_stats[fe.component];
       if (cs.display_name.empty())
         cs.display_name = fe.component;
       cs.total++;
 
-      std::filesystem::path full_path = base / fe.path;
-      std::error_code ec;
-
       bool is_dlc_or_zc = (fe.component == "dlc" || fe.component == "zc");
       std::string severity = is_dlc_or_zc ? "warning" : "error";
 
-      if (!std::filesystem::exists(full_path, ec)) {
+      if (states[i] == file_state::missing) {
         if (is_dlc_or_zc) {
           warn_missing_count++;
         } else {
@@ -463,41 +524,30 @@ void verify_game_thread(const std::string &modes_csv) {
         cs.missing_files.push_back(fe.path);
         problematic_files.push_back("[" + severity + "] " + fe.path +
                                     " (missing - " + cs.display_name + ")");
-      } else {
-        const size_t actual_size = std::filesystem::file_size(full_path, ec);
-        if (actual_size != fe.expected_size) {
-          if (is_dlc_or_zc) {
-            warn_size_count++;
-          } else {
-            size_mismatch_count++;
-          }
-          cs.size_mismatch++;
-          problematic_files.push_back("[" + severity + "] " + fe.path +
-                                      " (wrong size - " + cs.display_name +
-                                      ")");
-        } else if (!fe.expected_hash.empty()) {
-          const std::string actual_hash = compute_file_xxh3(full_path);
-          if (actual_hash.empty()) {
-            // hash computation failed (IO error) -- size matched, treat as ok
-            ok_count++;
-            cs.ok++;
-          } else if (actual_hash != fe.expected_hash) {
-            if (is_dlc_or_zc) {
-              warn_hash_count++;
-            } else {
-              hash_mismatch_count++;
-            }
-            cs.hash_mismatch++;
-            problematic_files.push_back("[" + severity + "] " + fe.path +
-                                        " (corrupt - " + cs.display_name + ")");
-          } else {
-            ok_count++;
-            cs.ok++;
-          }
+      } else if (states[i] == file_state::wrong_size) {
+        if (is_dlc_or_zc) {
+          warn_size_count++;
         } else {
-          ok_count++;
-          cs.ok++;
+          size_mismatch_count++;
         }
+        cs.size_mismatch++;
+        problematic_files.push_back("[" + severity + "] " + fe.path +
+                                    " (wrong size - " + cs.display_name + ")");
+      } else if (states[i] != file_state::ok) {
+        if (is_dlc_or_zc) {
+          warn_hash_count++;
+        } else {
+          hash_mismatch_count++;
+        }
+        cs.hash_mismatch++;
+        problematic_files.push_back("[" + severity + "] " + fe.path +
+                                    (states[i] == file_state::unreadable
+                                         ? " (could not be read - "
+                                         : " (corrupt - ") +
+                                    cs.display_name + ")");
+      } else {
+        ok_count++;
+        cs.ok++;
       }
     }
 
@@ -571,25 +621,16 @@ void verify_game_thread(const std::string &modes_csv) {
 }
 
 void workshop_remove_one(const std::string &folder_name) {
-  std::string name = folder_name;
-  utils::string::trim(name);
-  if (name.empty())
+  std::string trimmed = folder_name;
+  utils::string::trim(trimmed);
+  const std::filesystem::path name = path_from_utf8(trimmed).filename();
+  // ".." would be the whole game folder
+  if (name.empty() || name == "." || name == "..")
     return;
-  name = std::filesystem::path(name).filename().string();
-  if (name.empty())
-    return;
-
-  const std::filesystem::path &base = game::get_game_path();
 
   std::error_code ec;
-  std::filesystem::path mods_dir = base / "mods" / name;
-  if (std::filesystem::exists(mods_dir)) {
-    std::filesystem::remove_all(mods_dir, ec);
-  }
-  std::filesystem::path usermaps_dir = base / "usermaps" / name;
-  if (std::filesystem::exists(usermaps_dir)) {
-    std::filesystem::remove_all(usermaps_dir, ec);
-  }
+  std::filesystem::remove_all(game::get_game_path() / "mods" / name, ec);
+  std::filesystem::remove_all(game::get_game_path() / "usermaps" / name, ec);
   launcher::workshop::try_refresh_workshop_content();
 }
 
@@ -636,14 +677,12 @@ bool is_safe_workshop_item_path(const std::filesystem::path &target) {
 
 } // namespace
 
-bool workshop_remove_by_path(const std::string &path_str, std::string &error) {
-  std::string p = path_str;
-  utils::string::trim(p);
-  if (p.empty()) {
+bool workshop_remove_by_path(const std::filesystem::path &target,
+                             std::string &error) {
+  if (target.empty()) {
     error = "The installation path is empty.";
     return false;
   }
-  std::filesystem::path target(p);
   if (!is_safe_workshop_item_path(target)) {
     error = "The installation path is outside the allowed Workshop folders.";
     return false;
@@ -691,8 +730,7 @@ bool path_starts_with_ignore_case(const std::string &stem,
 }
 
 bool has_image_extension(const std::filesystem::path &p) {
-  std::string ext = p.extension().string();
-  utils::string::to_lower(ext);
+  const std::string ext = utils::string::to_lower(path_to_utf8(p.extension()));
   for (const std::string_view &e : IMAGE_EXTENSIONS)
     if (ext == e)
       return true;
@@ -788,7 +826,7 @@ std::string get_mode_files_info() {
       if (!entry.is_regular_file(ec))
         continue;
       const std::string filename =
-          utils::string::to_lower(entry.path().filename().string());
+          utils::string::to_lower(path_to_utf8(entry.path().filename()));
 
       for (mode_info &m : modes) {
         if (filename.rfind(m.prefix, 0) == 0) {
@@ -838,7 +876,7 @@ std::string remove_mode_files(const std::string &prefixes_csv) {
       if (!entry.is_regular_file(ec))
         continue;
       const std::string filename =
-          utils::string::to_lower(entry.path().filename().string());
+          utils::string::to_lower(path_to_utf8(entry.path().filename()));
 
       for (const std::string &prefix : prefixes) {
         if (!prefix.empty() && filename.rfind(prefix, 0) == 0) {
@@ -890,22 +928,38 @@ const std::filesystem::path &get_steam_workshop_path() {
   return result;
 }
 
-std::uint64_t get_folder_mtime_epoch(const std::filesystem::path &folder) {
-  try {
-    std::error_code ec;
-    std::filesystem::file_time_type lwt =
-        std::filesystem::last_write_time(folder, ec);
-    if (ec)
-      return 0;
-    std::chrono::system_clock::time_point sctp =
-        std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-            lwt - std::filesystem::file_time_type::clock::now() +
-            std::chrono::system_clock::now());
-    return static_cast<std::uint64_t>(
-        std::chrono::system_clock::to_time_t(sctp));
-  } catch (...) {
-    return 0;
+struct folder_stats {
+  uint64_t size = 0;
+  uint64_t newest_write = 0;
+};
+
+// Listing a folder already gives the size and date of every file in it, so
+// this doesn't have to open any of them
+folder_stats measure_folder(const std::filesystem::path &folder) {
+  folder_stats stats;
+  std::error_code ec;
+  constexpr auto options =
+      std::filesystem::directory_options::skip_permission_denied |
+      std::filesystem::directory_options::follow_directory_symlink;
+  for (std::filesystem::recursive_directory_iterator it(folder, options, ec),
+       end;
+       !ec && it != end; it.increment(ec)) {
+    std::error_code file_error;
+    if (!it->is_regular_file(file_error))
+      continue;
+    const uint64_t size = it->file_size(file_error);
+    if (!file_error)
+      stats.size += size;
+    const std::filesystem::file_time_type time =
+        it->last_write_time(file_error);
+    if (!file_error) {
+      stats.newest_write = std::max<uint64_t>(
+          stats.newest_write,
+          std::chrono::system_clock::to_time_t(
+              std::chrono::clock_cast<std::chrono::system_clock>(time)));
+    }
   }
+  return stats;
 }
 
 struct mod_item_info {
@@ -918,7 +972,6 @@ struct mod_item_info {
   std::string path;
   std::string description;
   std::filesystem::path dir_path;
-  std::uint64_t local_size = 0;
 };
 
 bool folder_has_zone_content(const std::filesystem::path &dir) {
@@ -942,15 +995,14 @@ bool folder_has_zone_content(const std::filesystem::path &dir) {
 bool try_parse_workshop_json(const std::filesystem::path &dir,
                              mod_item_info &item) {
   std::filesystem::path zone_json = dir / "zone" / "workshop.json";
-  if (!utils::io::file_exists(zone_json.string()))
-    return false;
   std::string data;
-  if (!utils::io::read_file(zone_json.string(), &data))
+  if (!utils::io::read_file(zone_json, &data))
     return false;
   rapidjson::Document doc;
   if (doc.Parse(data.c_str()).HasParseError() || !doc.IsObject())
     return false;
-  if (!doc.HasMember("Title") || !doc.HasMember("FolderName"))
+  if (!doc.HasMember("Title") || !doc["Title"].IsString() ||
+      !doc.HasMember("FolderName"))
     return false;
   item.name = doc["Title"].GetString();
   if (doc.HasMember("Type") && doc["Type"].IsString()) {
@@ -975,26 +1027,25 @@ bool try_parse_workshop_json(const std::filesystem::path &dir,
   return true;
 }
 
-std::string workshop_list_json() {
+std::vector<mod_item_info> find_workshop_items() {
   const std::filesystem::path &base = game::get_game_path();
 
   std::vector<mod_item_info> items;
-  std::set<std::string> seen_paths;
+  std::set<std::filesystem::path> seen_paths;
 
-  const auto add_item = [&](const std::filesystem::path &dir, const char *type,
-                            const bool from_steam) {
+  const auto read_item = [&](const std::filesystem::path &dir, const char *type,
+                             const bool from_steam) {
     std::error_code ec;
-    if (!seen_paths.insert(std::filesystem::absolute(dir, ec).string())
-             .second) {
+    if (!seen_paths.insert(std::filesystem::absolute(dir, ec)).second) {
       return true;
     }
     mod_item_info item;
-    item.folder = dir.filename().string();
+    item.folder = path_to_utf8(dir.filename());
     item.type = type;
     item.dir_path = dir;
+    item.path = path_to_utf8(dir);
     if (from_steam) {
       item.source = "steam";
-      item.path = dir.string();
     }
     if (!try_parse_workshop_json(dir, item)) {
       if (!folder_has_zone_content(dir)) {
@@ -1005,13 +1056,23 @@ std::string workshop_list_json() {
         item.id = item.folder;
       }
     }
-    item.local_size = ::workshop::compute_folder_size_bytes(dir);
     const std::filesystem::path image_path = find_mod_image_path(dir);
     if (!image_path.empty()) {
       item.image = path_to_file_url(image_path);
     }
     items.push_back(std::move(item));
     return true;
+  };
+
+  // One unusual folder shouldn't hide all the others
+  const auto add_item = [&](const std::filesystem::path &dir, const char *type,
+                            const bool from_steam) {
+    try {
+      return read_item(dir, type, from_steam);
+    } catch (const std::exception &e) {
+      printf("Skipping a Workshop folder: %s\n", e.what());
+      return true;
+    }
   };
 
   const auto scan = [&](const std::filesystem::path &parent, const char *type,
@@ -1039,14 +1100,15 @@ std::string workshop_list_json() {
     scan(steam_ws, "mod", true);
   }
 
-  std::vector<std::string> all_ids;
-  for (const mod_item_info &it : items) {
-    if (!it.id.empty())
-      all_ids.push_back(it.id);
-  }
-  std::map<std::string, workshop::workshop_item_meta> meta_map =
-      workshop::batch_get_workshop_meta(all_ids);
+  return items;
+}
 
+using folder_stats_map = std::map<std::filesystem::path, folder_stats>;
+using workshop_meta_map = std::map<std::string, workshop::workshop_item_meta>;
+
+std::string workshop_list_json(const std::vector<mod_item_info> &items,
+                               const folder_stats_map &folders,
+                               const workshop_meta_map &meta_map) {
   rapidjson::StringBuffer buf;
   rapidjson::Writer<rapidjson::StringBuffer> w(buf);
   w.StartArray();
@@ -1068,32 +1130,26 @@ std::string workshop_list_json() {
       w.Key("source");
       w.String(it.source.c_str());
     }
-    {
-      w.Key("path");
-      if (!it.path.empty())
-        w.String(it.path.c_str());
-      else
-        w.String(it.dir_path.string().c_str());
-    }
+    w.Key("path");
+    w.String(it.path.c_str());
 
+    const auto folder = folders.find(it.dir_path);
+    const folder_stats stats =
+        folder == folders.end() ? folder_stats{} : folder->second;
     w.Key("localSize");
-    w.Uint64(it.local_size);
+    w.Uint64(stats.size);
     if (!it.description.empty()) {
       w.Key("description");
       w.String(it.description.c_str());
     }
 
     if (!it.id.empty()) {
-      std::map<std::string, workshop::workshop_item_meta>::iterator mi =
-          meta_map.find(it.id);
+      const auto mi = meta_map.find(it.id);
       if (mi != meta_map.end()) {
         const workshop::workshop_item_meta &m = mi->second;
-        if (m.time_updated > 0) {
-          uint64_t local_mtime = get_folder_mtime_epoch(it.dir_path);
-          if (local_mtime > 0 && m.time_updated > local_mtime) {
-            w.Key("needsUpdate");
-            w.Bool(true);
-          }
+        if (stats.newest_write > 0 && m.time_updated > stats.newest_write) {
+          w.Key("needsUpdate");
+          w.Bool(true);
         }
         if (m.file_size > 0) {
           w.Key("file_size");
@@ -1125,6 +1181,122 @@ std::string workshop_list_json() {
   }
   w.EndArray();
   return std::string(buf.GetString(), buf.GetSize());
+}
+
+// Lists the items straight away with what is known about them, then adds their
+// sizes and what Steam says about them
+void refresh_library_list() {
+  static folder_stats_map folders;
+  static workshop_meta_map meta;
+
+  const std::vector<mod_item_info> items = find_workshop_items();
+  set_library_list(workshop_list_json(items, folders, meta), false);
+
+  std::vector<std::string> ids;
+  for (const mod_item_info &item : items) {
+    if (!item.id.empty())
+      ids.push_back(item.id);
+  }
+  std::future<workshop_meta_map> steam = std::async(std::launch::async, [&ids] {
+    return workshop::batch_get_workshop_meta(ids);
+  });
+
+  folder_stats_map measured;
+  for (const mod_item_info &item : items)
+    measured[item.dir_path] = measure_folder(item.dir_path);
+  folders = std::move(measured);
+  set_library_list(workshop_list_json(items, folders, meta), false);
+
+  workshop_meta_map current = steam.get();
+  const bool steam_reached = ids.empty() || !current.empty();
+  current.merge(meta);
+  meta = std::move(current);
+  set_library_list(workshop_list_json(items, folders, meta), steam_reached);
+}
+
+CComVariant start_removal(std::function<void()> work) {
+  if (remove_running.exchange(true))
+    return CComVariant("already_running");
+  std::thread([work = std::move(work)] {
+    try {
+      work();
+    } catch (const std::exception &e) {
+      set_remove_status("Removal failed", 0.0, e.what());
+    }
+    set_library_list({}, false);
+    // Long enough for the page to see how it ended
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    reset_remove_status();
+    remove_running = false;
+  }).detach();
+  return CComVariant("started");
+}
+
+CComVariant start_removing_item(const std::string &folder) {
+  return start_removal([folder] {
+    set_remove_status("Removing mod...", -1.0, folder);
+    workshop_remove_one(folder);
+    set_remove_status("Removal complete", 100.0);
+  });
+}
+
+CComVariant start_removing_path(const std::string &path) {
+  return start_removal([path] {
+    set_remove_status("Removing mod...", -1.0, path);
+    std::string error;
+    if (workshop_remove_by_path(path_from_utf8(path), error))
+      set_remove_status("Removal complete", 100.0);
+    else
+      set_remove_status("Removal failed", 0.0, error);
+  });
+}
+
+void remove_all_items() {
+  set_remove_status("Preparing removal...", -1.0);
+
+  std::vector<std::filesystem::path> parents = {
+      game::get_game_path() / "mods", game::get_game_path() / "usermaps"};
+  if (!get_steam_workshop_path().empty())
+    parents.push_back(get_steam_workshop_path());
+
+  std::vector<std::filesystem::path> folders;
+  for (const std::filesystem::path &parent : parents) {
+    std::error_code ec;
+    for (const std::filesystem::directory_entry &entry :
+         std::filesystem::directory_iterator(parent, ec)) {
+      if (entry.is_directory(ec))
+        folders.push_back(entry.path());
+    }
+  }
+  if (folders.empty()) {
+    set_remove_status("Nothing to remove", 100.0);
+    return;
+  }
+
+  size_t failed = 0;
+  for (size_t i = 0; i < folders.size(); ++i) {
+    set_remove_status(
+        "Removing mods...",
+        100.0 * static_cast<double>(i) / static_cast<double>(folders.size()),
+        path_to_utf8(folders[i].filename()) + "  (" + std::to_string(i + 1) +
+            "/" + std::to_string(folders.size()) + ")");
+    std::error_code ec;
+    std::filesystem::remove_all(folders[i], ec);
+    if (ec)
+      ++failed;
+  }
+  launcher::workshop::try_refresh_workshop_content();
+
+  if (failed) {
+    set_remove_status("Removal failed", 0.0,
+                      std::to_string(failed) + " of " +
+                          std::to_string(folders.size()) +
+                          " items could not be removed completely.");
+  } else {
+    set_remove_status("Removal complete", 100.0,
+                      std::to_string(folders.size()) + " item" +
+                          (folders.size() != 1 ? "s" : "") + " removed");
+  }
 }
 
 std::string normalize_option_token(std::string token) {
@@ -1320,11 +1492,29 @@ bool restore_profile(const std::filesystem::path &backup) {
     }
   }
 
-  std::filesystem::remove_all(profile, ec);
-  if (ec)
-    return false;
+  // Keep the current profile until the new one is in place
+  std::filesystem::path previous = profile;
+  previous += ".previous";
+  std::filesystem::remove_all(previous, ec);
+  const bool had_profile = std::filesystem::exists(profile, ec);
+  if (had_profile) {
+    std::filesystem::rename(profile, previous, ec);
+    if (ec) {
+      std::error_code ignored;
+      std::filesystem::remove_all(staging, ignored);
+      return false;
+    }
+  }
   std::filesystem::rename(staging, profile, ec);
-  return !ec;
+  if (ec) {
+    std::error_code ignored;
+    if (had_profile)
+      std::filesystem::rename(previous, profile, ignored);
+    std::filesystem::remove_all(staging, ignored);
+    return false;
+  }
+  std::filesystem::remove_all(previous, ec);
+  return true;
 }
 } // namespace
 
@@ -1386,6 +1576,11 @@ std::string get_steam_workshop_preview_url(const std::string &workshop_id) {
 
 bool is_game_process_running() {
   const DWORD self_pid = GetCurrentProcessId();
+  // The game runs inside this program, whatever its file is called
+  wchar_t own_path[MAX_PATH]{};
+  GetModuleFileNameW(nullptr, own_path, MAX_PATH);
+  const std::wstring own_name =
+      std::filesystem::path(own_path).filename().wstring();
   const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snap == INVALID_HANDLE_VALUE)
     return false;
@@ -1400,18 +1595,9 @@ bool is_game_process_running() {
 
       std::wstring name(pe.szExeFile);
 
-      // Skip dedicated servers (known names)
-      if (_wcsicmp(name.c_str(), L"BlackOps3_UnrankedDedicatedServer.exe") == 0)
-        continue;
-
-      // Check for game process
-      if (_wcsicmp(name.c_str(), L"BlackOps3.exe") == 0) {
-        CloseHandle(snap);
-        return true;
-      }
-
-      // Check for other boiii instances
-      if (_wcsicmp(name.c_str(), L"boiii.exe") == 0) {
+      if (_wcsicmp(name.c_str(), L"BlackOps3.exe") == 0 ||
+          _wcsicmp(name.c_str(), L"boiii.exe") == 0 ||
+          _wcsicmp(name.c_str(), own_name.c_str()) == 0) {
         CloseHandle(snap);
         return true;
       }
@@ -1592,85 +1778,13 @@ bool run() {
         [](const std::vector<html_argument> &params) -> CComVariant {
           if (params.empty() || !params[0].is_string())
             return {};
-          if (remove_running.load())
-            return CComVariant("already_running");
-          remove_running = true;
-          std::string folder = params[0].get_string();
-          std::thread([folder]() {
-            set_remove_status("Removing mod...", -1.0, folder);
-            workshop_remove_one(folder);
-            {
-              std::lock_guard lock(library_list_mutex);
-              library_list_cache.clear();
-            }
-            set_remove_status("Removal complete", 100.0);
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            reset_remove_status();
-            remove_running = false;
-          }).detach();
-          return CComVariant("started");
+          return start_removing_item(params[0].get_string());
         });
 
     window.get_html_frame()->register_callback(
         "workshopRemoveAll",
         [](const std::vector<html_argument> & /*params*/) -> CComVariant {
-          if (remove_running.load())
-            return CComVariant("already_running");
-          remove_running = true;
-          std::thread([]() {
-            set_remove_status("Preparing removal...", -1.0);
-
-            const std::filesystem::path &base = game::get_game_path();
-
-            // Collect all directories to remove
-            std::vector<std::filesystem::path> dirs_to_remove;
-            std::error_code ec;
-            auto collect = [&](const std::filesystem::path &dir) {
-              if (!std::filesystem::exists(dir, ec))
-                return;
-              for (const std::filesystem::directory_entry &entry :
-                   std::filesystem::directory_iterator(dir, ec))
-                if (entry.is_directory())
-                  dirs_to_remove.push_back(entry.path());
-            };
-            collect(base / "mods");
-            collect(base / "usermaps");
-            std::filesystem::path steam_ws = get_steam_workshop_path();
-            if (!steam_ws.empty() && std::filesystem::exists(steam_ws, ec))
-              collect(steam_ws);
-
-            const int total = static_cast<int>(dirs_to_remove.size());
-            if (total == 0) {
-              set_remove_status("Nothing to remove", 100.0);
-              std::this_thread::sleep_for(std::chrono::milliseconds(500));
-              reset_remove_status();
-              remove_running = false;
-              return;
-            }
-
-            for (int i = 0; i < total; ++i) {
-              const double pct = (static_cast<double>(i) / total) * 100.0;
-              const std::string name = dirs_to_remove[i].filename().string();
-              set_remove_status("Removing mods...", pct,
-                                name + "  (" + std::to_string(i + 1) + "/" +
-                                    std::to_string(total) + ")");
-              std::error_code ec2;
-              std::filesystem::remove_all(dirs_to_remove[i], ec2);
-            }
-
-            {
-              std::lock_guard lock(library_list_mutex);
-              library_list_cache.clear();
-            }
-            set_remove_status("Removal complete", 100.0,
-                              std::to_string(total) + " item" +
-                                  (total != 1 ? "s" : "") + " removed");
-            launcher::workshop::try_refresh_workshop_content();
-            std::this_thread::sleep_for(std::chrono::milliseconds(800));
-            reset_remove_status();
-            remove_running = false;
-          }).detach();
-          return CComVariant("started");
+          return start_removal(remove_all_items);
         });
 
     window.get_html_frame()->register_callback(
@@ -1678,26 +1792,7 @@ bool run() {
         [](const std::vector<html_argument> &params) -> CComVariant {
           if (params.empty() || !params[0].is_string())
             return {};
-          if (remove_running.load())
-            return CComVariant("already_running");
-          remove_running = true;
-          std::string path = params[0].get_string();
-          std::thread([path]() {
-            set_remove_status("Removing mod...", -1.0, path);
-            std::string error;
-            const bool removed = workshop_remove_by_path(path, error);
-            if (removed) {
-              std::lock_guard lock(library_list_mutex);
-              library_list_cache.clear();
-              set_remove_status("Removal complete", 100.0);
-            } else {
-              set_remove_status("Removal failed", 0.0, error);
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            reset_remove_status();
-            remove_running = false;
-          }).detach();
-          return CComVariant("started");
+          return start_removing_path(params[0].get_string());
         });
 
     window.get_html_frame()->register_callback(
@@ -1712,43 +1807,37 @@ bool run() {
     window.get_html_frame()->register_callback(
         "workshopListAsync",
         [](const std::vector<html_argument> & /*params*/) -> CComVariant {
-          if (library_list_loading.load())
+          if (library_list_loading.exchange(true))
             return CComVariant("already_loading");
-          library_list_loading = true;
           std::thread([]() {
             try {
-              std::string json = workshop_list_json();
-              {
-                std::lock_guard lock(library_list_mutex);
-                library_list_cache = std::move(json);
-              }
-            } catch (...) {
+              refresh_library_list();
+            } catch (const std::exception &e) {
+              printf("Unable to list Workshop items: %s\n", e.what());
             }
             library_list_loading = false;
           }).detach();
           return CComVariant("started");
         });
 
+    // `revision` changes whenever `workshopList` has something new
     window.get_html_frame()->register_callback(
-        "workshopListIsLoading",
+        "workshopListState",
         [](const std::vector<html_argument> & /*params*/) -> CComVariant {
-          return CComVariant(library_list_loading.load() ? "true" : "false");
+          const bool loading = library_list_loading.load();
+          std::lock_guard lock(library_list_mutex);
+          return CComVariant(
+              std::format(R"({{"loading":{},"revision":{},"steamReached":{}}})",
+                          loading, library_list_revision, library_steam_reached)
+                  .c_str());
         });
 
-    window.get_html_frame()->register_callback(
-        "getModeFilesInfo",
-        [](const std::vector<html_argument> & /*params*/) -> CComVariant {
-          return CComVariant(get_mode_files_info().c_str());
-        });
-
-    window.get_html_frame()->register_callback(
-        "removeModeFiles",
-        [](const std::vector<html_argument> &params) -> CComVariant {
-          if (params.empty() || !params[0].is_string())
-            return CComVariant("{}");
-          std::string result = remove_mode_files(params[0].get_string());
-          return CComVariant(result.c_str());
-        });
+    tasks::register_callbacks(window.get_html_frame());
+    tasks::register_task(
+        window.get_html_frame(), "getModeFilesInfo", tasks::access::read,
+        [](const std::string &) { return get_mode_files_info(); });
+    tasks::register_task(window.get_html_frame(), "removeModeFiles",
+                         tasks::access::write, remove_mode_files);
 
     launcher::workshop::register_callbacks(window.get_html_frame());
 
@@ -1828,50 +1917,12 @@ bool run() {
           const std::string arg = (params.size() >= 2 && params[1].is_string())
                                       ? params[1].get_string()
                                       : "";
-          if (method == "workshopRemove") {
-            if (remove_running.load())
-              return CComVariant("already_running");
-            remove_running = true;
-            std::thread([a = arg]() {
-              set_remove_status("Removing mod...", -1.0, a);
-              workshop_remove_one(a);
-              {
-                std::lock_guard lock(library_list_mutex);
-                library_list_cache.clear();
-              }
-              set_remove_status("Removal complete", 100.0);
-              std::this_thread::sleep_for(std::chrono::milliseconds(500));
-              reset_remove_status();
-              remove_running = false;
-            }).detach();
-            return CComVariant("started");
-          }
-          if (method == "workshopRemoveAll") {
-            // Delegate to the workshopRemoveAll callback logic
-            // (handled by the dedicated callback now)
-            return CComVariant("use_callback");
-          }
-          if (method == "workshopRemoveByPath") {
-            if (remove_running.load())
-              return CComVariant("already_running");
-            remove_running = true;
-            std::thread([a = arg]() {
-              set_remove_status("Removing mod...", -1.0, a);
-              std::string error;
-              const bool removed = workshop_remove_by_path(a, error);
-              if (removed) {
-                std::lock_guard lock(library_list_mutex);
-                library_list_cache.clear();
-                set_remove_status("Removal complete", 100.0);
-              } else {
-                set_remove_status("Removal failed", 0.0, error);
-              }
-              std::this_thread::sleep_for(std::chrono::milliseconds(500));
-              reset_remove_status();
-              remove_running = false;
-            }).detach();
-            return CComVariant("started");
-          }
+          if (method == "workshopRemove")
+            return start_removing_item(arg);
+          if (method == "workshopRemoveAll")
+            return start_removal(remove_all_items);
+          if (method == "workshopRemoveByPath")
+            return start_removing_path(arg);
           return {};
         });
 
@@ -1988,9 +2039,10 @@ bool run() {
           doc.AddMember("friend_code",
                         rapidjson::Value(friend_code_string.c_str(), allocator),
                         allocator);
-          doc.AddMember("name",
-                        rapidjson::Value("Your Oh-Boiii identity", allocator),
-                        allocator);
+          doc.AddMember(
+              "name",
+              rapidjson::Value("Your " BRAND_NAME " identity", allocator),
+              allocator);
 
           rapidjson::StringBuffer buffer;
           rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
@@ -2088,6 +2140,10 @@ bool run() {
           if (utils::io::read_file(friends_file.string(), &data) &&
               !data.empty()) {
             if (doc.Parse(data.c_str()).HasParseError() || !doc.IsArray()) {
+              // Keep the damaged list, someone may still want to repair it
+              std::filesystem::path damaged = friends_file;
+              damaged.replace_filename("friends.damaged.json");
+              utils::io::write_file(damaged, data);
               doc.SetArray();
             }
           } else {
@@ -2766,25 +2822,25 @@ bool run() {
           return CComVariant("ok");
         });
 
-    window.get_html_frame()->register_callback(
-        "clearProfileData",
-        [](const std::vector<html_argument> & /*params*/) -> CComVariant {
-          if (is_game_process_running())
-            return CComVariant("game_running");
-          const std::filesystem::path profile = profile_path();
-          if (profile.filename() != "boiii_players")
-            return CComVariant("invalid_path");
-          std::error_code ec;
-          if (std::filesystem::exists(profile, ec)) {
-            back_up_profile("-before-clear");
-            std::filesystem::remove_all(profile, ec);
-          }
-          return CComVariant(ec ? "error" : "ok");
-        });
+    tasks::register_task(window.get_html_frame(), "clearProfileData",
+                         tasks::access::write,
+                         [](const std::string &) -> std::string {
+                           if (is_game_process_running())
+                             return "game_running";
+                           const std::filesystem::path profile = profile_path();
+                           if (profile.filename() != "boiii_players")
+                             return "invalid_path";
+                           std::error_code ec;
+                           if (std::filesystem::exists(profile, ec)) {
+                             back_up_profile("-before-clear");
+                             std::filesystem::remove_all(profile, ec);
+                           }
+                           return ec ? "error" : "ok";
+                         });
 
-    window.get_html_frame()->register_callback(
-        "getStorageUsage",
-        [](const std::vector<html_argument> & /*params*/) -> CComVariant {
+    tasks::register_task(
+        window.get_html_frame(), "getStorageUsage", tasks::access::read,
+        [](const std::string &) -> std::string {
           constexpr auto old_age = std::chrono::days(7);
           const auto now = std::filesystem::file_time_type::clock::now();
           std::error_code ec;
@@ -2817,14 +2873,12 @@ bool run() {
           writer.String(::workshop::human_readable_size(old_bytes).c_str());
           writer.Key("logsSize");
           writer.String(::workshop::human_readable_size(
-                            ::workshop::compute_folder_size_bytes(
-                                game::get_game_path() / "logs"))
+                            measure_folder(game::get_game_path() / "logs").size)
                             .c_str());
           writer.Key("backupsSize");
-          writer.String(
-              ::workshop::human_readable_size(
-                  ::workshop::compute_folder_size_bytes(backups_path()))
-                  .c_str());
+          writer.String(::workshop::human_readable_size(
+                            measure_folder(backups_path()).size)
+                            .c_str());
 
           struct item {
             std::string name;
@@ -2838,11 +2892,11 @@ bool run() {
               if (!entry.is_directory(ec))
                 continue;
               mod_item_info info{};
-              const std::string name = try_parse_workshop_json(entry, info)
-                                           ? strip_color_codes(info.name)
-                                           : entry.path().filename().string();
-              items.push_back(
-                  {name, ::workshop::compute_folder_size_bytes(entry)});
+              const std::string name =
+                  try_parse_workshop_json(entry, info)
+                      ? strip_color_codes(info.name)
+                      : path_to_utf8(entry.path().filename());
+              items.push_back({name, measure_folder(entry).size});
             }
           }
           std::ranges::sort(items, [](const item &a, const item &b) {
@@ -2860,8 +2914,7 @@ bool run() {
           }
           writer.EndArray();
           writer.EndObject();
-          return CComVariant(
-              std::string(buffer.GetString(), buffer.GetSize()).c_str());
+          return {buffer.GetString(), buffer.GetSize()};
         });
 
     window.get_html_frame()->register_callback(
@@ -2888,13 +2941,10 @@ bool run() {
                                  .c_str());
         });
 
-    window.get_html_frame()->register_callback(
-        "backUpProfile",
-        [](const std::vector<html_argument> & /*params*/) -> CComVariant {
-          const std::filesystem::path file = back_up_profile();
-          return CComVariant(file.empty() ? ""
-                                          : file.filename().string().c_str());
-        });
+    tasks::register_task(window.get_html_frame(), "backUpProfile",
+                         tasks::access::write, [](const std::string &) {
+                           return path_to_utf8(back_up_profile().filename());
+                         });
 
     window.get_html_frame()->register_callback(
         "listProfileBackups",
@@ -2927,23 +2977,21 @@ bool run() {
               std::string(buffer.GetString(), buffer.GetSize()).c_str());
         });
 
-    window.get_html_frame()->register_callback(
-        "restoreProfileBackup",
-        [](const std::vector<html_argument> &params) -> CComVariant {
-          if (params.empty() || !params[0].is_string())
-            return CComVariant("invalid");
+    tasks::register_task(
+        window.get_html_frame(), "restoreProfileBackup", tasks::access::write,
+        [](const std::string &file) -> std::string {
           if (is_game_process_running())
-            return CComVariant("game_running");
+            return "game_running";
           // Only names from listProfileBackups, never a path from elsewhere
-          const std::filesystem::path name(params[0].get_string());
+          const std::filesystem::path name = path_from_utf8(file);
           if (name.has_parent_path() || name.extension() != ".zip")
-            return CComVariant("invalid");
+            return "invalid";
           const std::filesystem::path backup = backups_path() / name;
           std::error_code ec;
           if (!std::filesystem::is_regular_file(backup, ec))
-            return CComVariant("invalid");
+            return "invalid";
           back_up_profile("-before-restore");
-          return CComVariant(restore_profile(backup) ? "ok" : "error");
+          return restore_profile(backup) ? "ok" : "error";
         });
 
     window.get_html_frame()->register_callback(
@@ -2979,6 +3027,7 @@ bool run() {
             }
           }
 
+          tasks::wait_for_writes();
           relaunch_with_launch_options(opts);
           return CComVariant("ok");
         });
@@ -3022,6 +3071,7 @@ bool run() {
     window.get_html_frame()->load_url(path_to_file_url(get_launcher_ui_file()));
 
     window::run();
+    tasks::wait_for_writes();
   }
 
   if (!launch_options->empty()) {
