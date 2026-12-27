@@ -48,16 +48,6 @@ namespace launcher {
 namespace {
 const std::filesystem::path &get_steam_workshop_path();
 
-// The page and the JSON it reads use UTF-8, which isn't what a path converts to
-std::string path_to_utf8(const std::filesystem::path &path) {
-  const std::u8string text = path.u8string();
-  return {text.begin(), text.end()};
-}
-
-std::filesystem::path path_from_utf8(const std::string &text) {
-  return std::u8string(text.begin(), text.end());
-}
-
 std::string sanitize_player_name(const std::string &name) {
   std::string result;
   for (const char c : name) {
@@ -72,6 +62,16 @@ const std::filesystem::path &get_binds_file() {
   static const std::filesystem::path result =
       game::get_game_path() / "boiii_players" / "user" / "binds.cfg";
   return result;
+}
+
+// The page and the JSON it reads use UTF-8, which isn't what a path converts to
+std::string path_to_utf8(const std::filesystem::path &path) {
+  const std::u8string text = path.u8string();
+  return {text.begin(), text.end()};
+}
+
+std::filesystem::path path_from_utf8(const std::string &text) {
+  return std::u8string(text.begin(), text.end());
 }
 
 std::map<std::string, std::string> read_launcher_binds() {
