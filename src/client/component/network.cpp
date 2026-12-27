@@ -259,6 +259,11 @@ const char *net_adr_to_string_stub(const game::net::netadr_t *address) {
   return buffer;
 }
 
+// The server refuses a player whose game describes itself differently
+bool is_version_refusal(const std::string_view error) {
+  return error.contains("EXE_SERVER_IS_DIFFERENT_VER");
+}
+
 void com_error_oob_stub(const char *file, int32_t line, game::errorParm code,
                         [[maybe_unused]] const char *fmt, const char *error) {
 
@@ -276,6 +281,16 @@ void com_error_oob_stub(const char *file, int32_t line, game::errorParm code,
   game::com::Com_Printf(game::consoleChannel_e::CHANNEL_DONT_FILTER,
                         game::consoleLabel_e::DEFAULT, "%s", log_str.c_str());
   printf("%s", log_str.c_str());
+  if (is_version_refusal(buffer)) {
+    // Tells a different server apart from a game that joined in the wrong mode
+    printf("[ Connect ] We sent network fields %u and game mode %d\n",
+           game::net::msg::crc::MsgCRC_NetFieldChecksum(),
+           static_cast<int32_t>(game::com::Com_SessionMode_GetMode()));
+    game::com::Com_Error_(file, line, code, "\x15%s",
+                          "This server is running a different version of the "
+                          "game, so you can't join it.");
+    return;
+  }
   game::com::Com_Error_(file, line, code, "%s", buffer);
 }
 } // namespace

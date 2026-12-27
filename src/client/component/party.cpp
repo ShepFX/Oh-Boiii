@@ -454,6 +454,51 @@ bool are_stats_ready() {
       game::com::Com_LocalClient_GetControllerIndex(game::LOCAL_CLIENT_0));
 }
 
+bool is_mode_ready(const game::eModes mode) {
+  // The mode changes before its files are loaded. Joining without them breaks
+  // the loading screen.
+  return ensure_networkmode_online() &&
+         game::com::Com_SessionMode_IsMode(mode) && are_stats_ready() &&
+         !(game::com::Com_IsRunningUILevel() && workshop::are_xzones_loading());
+}
+
+// Calls back once the game has switched to the mode and loaded it, which can be
+// right away
+void with_mode(const game::eModes mode, const std::function<void()> &callback) {
+  if (is_mode_ready(mode)) {
+    callback();
+    return;
+  }
+
+  if (!game::com::Com_SessionMode_IsMode(mode)) {
+    printf("[ Connect ] Switching from game mode %d to %d\n",
+           static_cast<int32_t>(game::com::Com_SessionMode_GetMode()),
+           static_cast<int32_t>(mode));
+    launch_mode(mode);
+  }
+  const std::chrono::steady_clock::time_point deadline =
+      std::chrono::steady_clock::now() + 30s;
+  scheduler::schedule(
+      [=] {
+        if (is_mode_ready(mode)) {
+          callback();
+          return scheduler::COND_END;
+        }
+        if (std::chrono::steady_clock::now() < deadline) {
+          return scheduler::COND_CONTINUE;
+        }
+        const char *reason = !game::com::Com_SessionMode_IsMode(mode)
+                                 ? "Could not switch to the server's mode"
+                             : !are_stats_ready()
+                                 ? "Your stats haven't loaded. Try again."
+                                 : "The game is still loading. Try again.";
+        printf("Connect failed: %s\n", reason);
+        toast::show("Connect failed", reason, "t7_icon_connect_overlays");
+        return scheduler::COND_END;
+      },
+      scheduler::pipeline::main, 250ms);
+}
+
 void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
                      const std::string_view &mapname,
                      const std::string_view &gametype,
@@ -470,9 +515,12 @@ void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
     game::com::Com_SessionMode_SetGameMode(
         game::eGameModes::MATCHMAKING_PLAYLIST);
     const auto connect_direct = [=] {
-      connect_to_lobby(
-          game::com::Com_LocalClient_GetControllerIndex(game::LOCAL_CLIENT_0),
-          addr, map, type, usermap, mod);
+      // Joining a lobby takes a while, and the menus can switch the mode back
+      with_mode(mode, [=] {
+        connect_to_lobby(
+            game::com::Com_LocalClient_GetControllerIndex(game::LOCAL_CLIENT_0),
+            addr, map, type, usermap, mod);
+      });
     };
     if (lobby.empty()) {
       with_party_lobby([=] {
@@ -491,41 +539,7 @@ void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
     } : std::function<void()>(connect_direct));
   };
 
-  const bool in_mode =
-      ensure_networkmode_online() && game::com::Com_SessionMode_IsMode(mode);
-  if (in_mode && are_stats_ready()) {
-    connect();
-    return;
-  }
-
-  if (!in_mode) {
-    launch_mode(mode);
-  }
-  const std::chrono::steady_clock::time_point deadline =
-      std::chrono::steady_clock::now() + 15s;
-  scheduler::schedule(
-      [=] {
-        const bool switched = ensure_networkmode_online() &&
-                              game::com::Com_SessionMode_IsMode(mode);
-        if (switched && are_stats_ready()) {
-          connect();
-          return scheduler::COND_END;
-        }
-        if (std::chrono::steady_clock::now() < deadline) {
-          return scheduler::COND_CONTINUE;
-        }
-        if (switched) {
-          printf("Connect failed: Your stats did not load in time.\n");
-          toast::show("Connect failed", "Your stats haven't loaded. Try again.",
-                      "t7_icon_connect_overlays");
-          return scheduler::COND_END;
-        }
-        printf("Connect failed: Could not switch to the server's game mode.\n");
-        toast::show("Connect failed", "Could not switch to the server's mode",
-                    "t7_icon_connect_overlays");
-        return scheduler::COND_END;
-      },
-      scheduler::pipeline::main, 250ms);
+  with_mode(mode, connect);
 }
 
 void handle_connect_query_response(const bool success,
