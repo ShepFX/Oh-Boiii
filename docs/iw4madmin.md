@@ -38,7 +38,8 @@ When IW4MAdmin asks for the server's details:
   folder, not next to it. Both report the same game version, and IW4MAdmin uses
   the first one it finds.
 - **Zombies:** chat commands and player tracking don't depend on the game mode,
-  but only Multiplayer logs kills and damage, so there are no kill stats.
+  but there are no kill stats. IW4MAdmin only counts kills between players, so
+  killed zombies aren't logged.
 
 ## Log format
 
