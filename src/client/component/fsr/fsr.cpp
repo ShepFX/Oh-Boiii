@@ -148,16 +148,19 @@ void STDMETHODCALLTYPE dispatch_stub(ID3D11DeviceContext *context, const UINT x,
   Hooks.dispatch.invoke<void>(context, x, y, z);
 }
 
-template <context_hooks &Hooks> void hook_context(ID3D11DeviceContext *context) {
+template <context_hooks &Hooks>
+void hook_context(ID3D11DeviceContext *context) {
   void **vtable = *reinterpret_cast<void ***>(context);
   Hooks.draw.create(vtable[DRAW], draw_stub<Hooks>);
   Hooks.draw_indexed.create(vtable[DRAW_INDEXED], draw_indexed_stub<Hooks>);
   Hooks.dispatch.create(vtable[DISPATCH], dispatch_stub<Hooks>);
 }
 
-HRESULT STDMETHODCALLTYPE create_pixel_shader_stub(
-    ID3D11Device *device, const void *bytecode, const SIZE_T size,
-    ID3D11ClassLinkage *linkage, ID3D11PixelShader **shader) {
+HRESULT STDMETHODCALLTYPE create_pixel_shader_stub(ID3D11Device *device,
+                                                   const void *bytecode,
+                                                   const SIZE_T size,
+                                                   ID3D11ClassLinkage *linkage,
+                                                   ID3D11PixelShader **shader) {
   const HRESULT result = create_pixel_shader_hook.invoke<HRESULT>(
       device, bytecode, size, linkage, shader);
   if (SUCCEEDED(result) && shader && *shader) {
@@ -169,8 +172,8 @@ HRESULT STDMETHODCALLTYPE create_pixel_shader_stub(
 
 HRESULT STDMETHODCALLTYPE create_deferred_context_stub(
     ID3D11Device *device, const UINT flags, ID3D11DeviceContext **context) {
-  const HRESULT result = create_deferred_context_hook.invoke<HRESULT>(
-      device, flags, context);
+  const HRESULT result =
+      create_deferred_context_hook.invoke<HRESULT>(device, flags, context);
   if (SUCCEEDED(result) && context && *context) {
     static std::once_flag hooked;
     std::call_once(hooked, [&] {

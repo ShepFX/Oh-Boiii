@@ -83,8 +83,7 @@ bool shader_reads_position(ID3D11DeviceContext *context) {
   }
   uint8_t reads = 0;
   UINT size = sizeof(reads);
-  return SUCCEEDED(
-             shader->GetPrivateData(READS_POSITION_KEY, &size, &reads)) &&
+  return SUCCEEDED(shader->GetPrivateData(READS_POSITION_KEY, &size, &reads)) &&
          reads != 0;
 }
 
@@ -186,7 +185,8 @@ private:
   ID3D11SamplerState *sampler_ = nullptr;
   ID3D11Buffer *constants_ = nullptr;
   ID3D11RasterizerState *rasterizer_ = nullptr;
-  std::array<D3D11_VIEWPORT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE>
+  std::array<D3D11_VIEWPORT,
+             D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE>
       viewports_{};
   UINT viewport_count_ = 0;
   ID3D11RenderTargetView *target_ = nullptr;
@@ -337,12 +337,10 @@ bool upscaler::create_shared(ID3D11Device *device) {
   return SUCCEEDED(device->CreateVertexShader(shaders::vs_main,
                                               sizeof(shaders::vs_main), nullptr,
                                               &vertex_shader_)) &&
-         SUCCEEDED(device->CreatePixelShader(shaders::ps_easu,
-                                             sizeof(shaders::ps_easu), nullptr,
-                                             &easu_)) &&
-         SUCCEEDED(device->CreatePixelShader(shaders::ps_rcas,
-                                             sizeof(shaders::ps_rcas), nullptr,
-                                             &rcas_)) &&
+         SUCCEEDED(device->CreatePixelShader(
+             shaders::ps_easu, sizeof(shaders::ps_easu), nullptr, &easu_)) &&
+         SUCCEEDED(device->CreatePixelShader(
+             shaders::ps_rcas, sizeof(shaders::ps_rcas), nullptr, &rcas_)) &&
          SUCCEEDED(device->CreateSamplerState(&sampler, &sampler_)) &&
          SUCCEEDED(device->CreateRasterizerState(&rasterizer, &rasterizer_)) &&
          SUCCEEDED(device->CreateDepthStencilState(&no_depth, &no_depth_)) &&
@@ -433,8 +431,7 @@ outcome upscaler::draw(ID3D11DeviceContext *context, const UINT screen_width,
   if (!targets[0] || targets[1]) {
     return outcome::not_a_match;
   }
-  const std::optional<D3D11_TEXTURE2D_DESC> target =
-      describe(targets[0].Get());
+  const std::optional<D3D11_TEXTURE2D_DESC> target = describe(targets[0].Get());
   if (!target || target->Width != screen_width ||
       target->Height != screen_height || target->SampleDesc.Count != 1) {
     return outcome::not_a_match;

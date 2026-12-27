@@ -27,3 +27,4 @@ trap 'rm -rf "$tmp"' EXIT
 	echo "} // namespace fsr::shaders"
 } >"$tmp/$out"
 mv "$tmp/$out" "$out"
+clang-format -i "$out"

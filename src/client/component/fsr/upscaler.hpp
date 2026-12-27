@@ -14,10 +14,10 @@ struct settings {
 };
 
 enum class outcome {
-  not_a_match,      // Not the draw that stretches the picture to the screen
-  reads_position,   // It is, but it wouldn't survive being drawn smaller
-  unsupported,      // It is, but its target has a format the filters can't take
-  failed,           // Direct3D refused something, the game's own draw was used
+  not_a_match,    // Not the draw that stretches the picture to the screen
+  reads_position, // It is, but it wouldn't survive being drawn smaller
+  unsupported,    // It is, but its target has a format the filters can't take
+  failed,         // Direct3D refused something, the game's own draw was used
   upscaled,
 };
 
@@ -47,10 +47,10 @@ private:
   template <typename T> using com_ptr = Microsoft::WRL::ComPtr<T>;
 
   struct formats {
-    DXGI_FORMAT texture;  // For the small picture
-    DXGI_FORMAT target;   // What the game draws the small picture with
-    DXGI_FORMAT encoded;  // What the filters read and write
-    bool linear_output;   // The game's target encodes to sRGB by itself
+    DXGI_FORMAT texture; // For the small picture
+    DXGI_FORMAT target;  // What the game draws the small picture with
+    DXGI_FORMAT encoded; // What the filters read and write
+    bool linear_output;  // The game's target encodes to sRGB by itself
   };
 
   struct sizes {
@@ -67,7 +67,8 @@ private:
                       const formats &format);
   void update_constants(ID3D11DeviceContext *context, const settings &options,
                         const formats &format);
-  void run_filters(ID3D11DeviceContext *context, ID3D11RenderTargetView *target);
+  void run_filters(ID3D11DeviceContext *context,
+                   ID3D11RenderTargetView *target);
 
   com_ptr<ID3D11Device> device_;
   com_ptr<ID3D11VertexShader> vertex_shader_;

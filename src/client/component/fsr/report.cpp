@@ -43,8 +43,7 @@ std::string describe_view(ID3D11View *view, const DXGI_FORMAT format) {
   view->GetResource(&resource);
   ID3D11Texture2D *texture = nullptr;
   std::string text = std::format("format {}", static_cast<int>(format));
-  if (resource &&
-      SUCCEEDED(resource->QueryInterface(IID_PPV_ARGS(&texture)))) {
+  if (resource && SUCCEEDED(resource->QueryInterface(IID_PPV_ARGS(&texture)))) {
     D3D11_TEXTURE2D_DESC desc{};
     texture->GetDesc(&desc);
     text += std::format(" {}x{} texture {:x}", desc.Width, desc.Height,
@@ -70,10 +69,10 @@ void save(const std::string &name, const UINT screen_width,
       screen_height, config.sceneWidth, config.sceneHeight, config.displayWidth,
       config.displayHeight, config.viewWidth, config.viewHeight);
   if (*game::r_sceneresolutionmultiplier) {
-    text += std::format("render resolution {} (setting type {})\n",
-                        game::r_sceneresolutionmultiplier->get_int(),
-                        static_cast<int>(
-                            game::r_sceneresolutionmultiplier->type()));
+    text += std::format(
+        "render resolution {} (setting type {})\n",
+        game::r_sceneresolutionmultiplier->get_int(),
+        static_cast<int>(game::r_sceneresolutionmultiplier->type()));
   }
   for (const std::string &line : lines) {
     text += "\n" + line + "\n";
@@ -126,8 +125,8 @@ void add_draw(ID3D11DeviceContext *context, const std::string_view call,
     if (inputs[i]) {
       D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
       inputs[i]->GetDesc(&desc);
-      line += std::format("  in{}  {}\n", i,
-                          describe_view(inputs[i], desc.Format));
+      line +=
+          std::format("  in{}  {}\n", i, describe_view(inputs[i], desc.Format));
       inputs[i]->Release();
     }
   }
