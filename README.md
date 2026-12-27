@@ -40,6 +40,7 @@ the multiplayer and zombies experience.
 - 🎮 Full multiplayer & zombies support
 - 🗺️ Custom maps and mods support
 - 🔧 Dedicated server hosting
+- 🔨 Player and hardware ID bans, see [Bans](docs/hardware-bans.md)
 - 🎨 Steam Workshop integration
 
 ---
@@ -275,6 +276,9 @@ and overall preferred approach.
    `+set fs_game 2631943123`), the server checks the Steam Workshop on startup
    and updates the mod in `mods/` if a newer version is out. Add
    `-no-mod-update` to turn this off.
+
+7. **Ban players** with `hwban`. Servers ask players for a scrambled hardware ID
+   for this by default, see [Bans](docs/hardware-bans.md)
 
 ### Connection
 

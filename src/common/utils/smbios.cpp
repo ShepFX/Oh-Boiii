@@ -56,6 +56,10 @@ std::string parse_uuid(const uint8_t *data) {
 
 std::string get_uuid() {
   auto smbios_data = get_smbios_data();
+  if (smbios_data.size() < sizeof(RawSMBIOSData)) {
+    return {};
+  }
+
   auto *raw_data = reinterpret_cast<RawSMBIOSData *>(smbios_data.data());
 
   auto *data = raw_data->SMBIOSTableData;
@@ -65,7 +69,8 @@ std::string get_uuid() {
       return {};
     }
 
-    if (header->type == 0x01 && header->length >= 0x19) {
+    if (header->type == 0x01 && header->length >= 0x19 &&
+        i + header->length <= raw_data->Length) {
       return parse_uuid(data + i + 0x8);
     }
 
