@@ -5,6 +5,7 @@
 #include "scheduler.hpp"
 
 #include <component/lua/lua_state.hpp>
+#include <component/workshop/workshop.hpp>
 
 #include <loader/component_loader.hpp>
 
@@ -83,7 +84,10 @@ fetch_preview_data(const std::string &ugc_name,
                    const std::filesystem::path &folder) {
   for (const std::filesystem::path &dir :
        {folder, game::get_game_path() / "mods" / ugc_name,
-        game::get_game_path() / "usermaps" / ugc_name}) {
+        game::get_game_path() / "usermaps" / ugc_name,
+        workshop::server_downloads_folder(game::ZoneType::MOD) / ugc_name,
+        workshop::server_downloads_folder(game::ZoneType::USERMAP) /
+            ugc_name}) {
     if (dir.empty()) {
       continue;
     }

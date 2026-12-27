@@ -6,6 +6,7 @@
 #include <component/scheduler.hpp>
 #include <component/toast.hpp>
 
+#include <fastdl/content.hpp>
 #include <utils/io.hpp>
 #include <utils/string.hpp>
 
@@ -223,6 +224,11 @@ std::vector<installed_item> find_items() {
     scan_root(root_for(game::ZoneType::USERMAP), game::ZoneType::USERMAP,
               cache);
     scan_root(steam_root(), std::nullopt, cache);
+    // Last, so the player's own copy is the one that's listed
+    for (const game::ZoneType type :
+         {game::ZoneType::MOD, game::ZoneType::USERMAP}) {
+      scan_root(server_downloads_folder(type), type, cache);
+    }
     cache_time = std::chrono::steady_clock::now();
     cache_valid = true;
   }
@@ -294,9 +300,25 @@ std::filesystem::path find_installed(const std::string_view &id) {
   };
   for (const std::filesystem::path &root :
        {root_for(game::ZoneType::USERMAP), root_for(game::ZoneType::MOD),
-        steam_root()}) {
+        steam_root(), server_downloads_folder(game::ZoneType::USERMAP),
+        server_downloads_folder(game::ZoneType::MOD)}) {
     if (has_content(root / id))
       return root / id;
+  }
+  return {};
+}
+
+std::filesystem::path find_loaded(const std::string_view &id) {
+  const auto is_loaded = [&id](const game::ugc::UGCItem &item) {
+    return !id.empty() && item.absolutePathZoneFiles[0] &&
+           (id == item.publisherId || id == item.internalName);
+  };
+  if (is_loaded(*game::ugc::active_mod)) {
+    return fastdl::content_root(game::ugc::active_mod->absolutePathZoneFiles);
+  }
+  if (is_loaded(*game::ugc::active_usermap)) {
+    return fastdl::content_root(
+        game::ugc::active_usermap->absolutePathZoneFiles);
   }
   return {};
 }

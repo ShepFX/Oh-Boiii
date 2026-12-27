@@ -613,7 +613,9 @@ bool is_safe_workshop_item_path(const std::filesystem::path &target) {
     return false;
 
   std::vector<std::filesystem::path> roots = {
-      game::get_game_path() / "mods", game::get_game_path() / "usermaps"};
+      game::get_game_path() / "mods", game::get_game_path() / "usermaps",
+      ::workshop::server_downloads_folder(game::ZoneType::MOD),
+      ::workshop::server_downloads_folder(game::ZoneType::USERMAP)};
   const std::filesystem::path &steam_workshop = get_steam_workshop_path();
   if (!steam_workshop.empty())
     roots.push_back(steam_workshop);
@@ -983,7 +985,7 @@ std::string workshop_list_json() {
   std::set<std::string> seen_paths;
 
   const auto add_item = [&](const std::filesystem::path &dir, const char *type,
-                            const bool from_steam) {
+                            const std::string_view source) {
     std::error_code ec;
     if (!seen_paths.insert(std::filesystem::absolute(dir, ec).string())
              .second) {
@@ -993,8 +995,8 @@ std::string workshop_list_json() {
     item.folder = dir.filename().string();
     item.type = type;
     item.dir_path = dir;
-    if (from_steam) {
-      item.source = "steam";
+    item.source = source;
+    if (!source.empty()) {
       item.path = dir.string();
     }
     if (!try_parse_workshop_json(dir, item)) {
@@ -1016,28 +1018,33 @@ std::string workshop_list_json() {
   };
 
   const auto scan = [&](const std::filesystem::path &parent, const char *type,
-                        const bool from_steam) {
+                        const std::string_view source = {}) {
+    const bool from_steam = source == "steam";
     std::error_code ec;
     for (const std::filesystem::directory_entry &entry :
          std::filesystem::directory_iterator(parent, ec)) {
-      if (!entry.is_directory(ec) || add_item(entry.path(), type, from_steam) ||
+      if (!entry.is_directory(ec) || add_item(entry.path(), type, source) ||
           !from_steam) {
         continue;
       }
       for (const std::filesystem::directory_entry &child :
            std::filesystem::directory_iterator(entry.path(), ec)) {
         if (child.is_directory(ec)) {
-          add_item(child.path(), type, from_steam);
+          add_item(child.path(), type, source);
         }
       }
     }
   };
 
-  scan(base / "usermaps", "map", false);
-  scan(base / "mods", "mod", false);
+  scan(base / "usermaps", "map");
+  scan(base / "mods", "mod");
   const std::filesystem::path &steam_ws = get_steam_workshop_path();
   if (!steam_ws.empty()) {
-    scan(steam_ws, "mod", true);
+    scan(steam_ws, "mod", "steam");
+  }
+  for (const auto &[type, name] : {std::pair{game::ZoneType::USERMAP, "map"},
+                                   std::pair{game::ZoneType::MOD, "mod"}}) {
+    scan(::workshop::server_downloads_folder(type), name, "server");
   }
 
   std::vector<std::string> all_ids;
@@ -1089,7 +1096,8 @@ std::string workshop_list_json() {
           meta_map.find(it.id);
       if (mi != meta_map.end()) {
         const workshop::workshop_item_meta &m = mi->second;
-        if (m.time_updated > 0) {
+        // Joining the server is what updates its copy
+        if (m.time_updated > 0 && it.source != "server") {
           uint64_t local_mtime = get_folder_mtime_epoch(it.dir_path);
           if (local_mtime > 0 && m.time_updated > local_mtime) {
             w.Key("needsUpdate");
@@ -1607,6 +1615,9 @@ bool run() {
             };
             collect(base / "mods");
             collect(base / "usermaps");
+            collect(::workshop::server_downloads_folder(game::ZoneType::MOD));
+            collect(
+                ::workshop::server_downloads_folder(game::ZoneType::USERMAP));
             std::filesystem::path steam_ws = get_steam_workshop_path();
             if (!steam_ws.empty() && std::filesystem::exists(steam_ws, ec))
               collect(steam_ws);
@@ -2818,10 +2829,13 @@ bool run() {
             uint64_t bytes;
           };
           std::vector<item> items;
-          for (const char *folder : {"mods", "usermaps"}) {
+          const std::filesystem::path &base = game::get_game_path();
+          for (const std::filesystem::path &folder :
+               {base / "mods", base / "usermaps",
+                ::workshop::server_downloads_folder(game::ZoneType::MOD),
+                ::workshop::server_downloads_folder(game::ZoneType::USERMAP)}) {
             for (const std::filesystem::directory_entry &entry :
-                 std::filesystem::directory_iterator(
-                     game::get_game_path() / folder, ec)) {
+                 std::filesystem::directory_iterator(folder, ec)) {
               if (!entry.is_directory(ec))
                 continue;
               mod_item_info info{};

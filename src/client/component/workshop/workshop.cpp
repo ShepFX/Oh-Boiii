@@ -491,6 +491,27 @@ void populate_workshop_paths(game::ugc::UGCItem *item,
   item->type = type;
 }
 
+std::filesystem::path server_downloads_root() {
+  return game::get_game_path() / "fastdl";
+}
+
+std::filesystem::path server_downloads_folder(const game::ZoneType type) {
+  return server_downloads_root() /
+         (type == game::ZoneType::MOD ? "mods" : "usermaps");
+}
+
+static std::mutex preferred_mutex;
+static std::vector<std::filesystem::path> preferred_folders;
+
+static bool is_preferred_folder(const std::filesystem::path &folder) {
+  std::scoped_lock lock(preferred_mutex);
+  return std::ranges::any_of(
+      preferred_folders, [&folder](const std::filesystem::path &preferred) {
+        std::error_code ec;
+        return std::filesystem::equivalent(preferred, folder, ec);
+      });
+}
+
 void supplement_mods_from_disk() {
   if (game::ugc::modsPool.count != 0) {
     return;
@@ -674,6 +695,61 @@ void supplement_ugc_from_workshop(game::ZoneType zoneType) {
     pool->count = count;
     printf("[ Workshop ] Supplemented %u %s from Steam workshop\n", added,
            ugc_dirname);
+  }
+}
+
+// Copies of something the player installed are left out, unless joining a
+// server needs exactly that copy
+void supplement_ugc_from_servers(const game::ZoneType zoneType) {
+  if (!game::is_client() || (zoneType != game::ZoneType::MOD &&
+                             zoneType != game::ZoneType::USERMAP)) {
+    return;
+  }
+  game::ugc::ExtendedUGCPool &pool = zoneType == game::ZoneType::MOD
+                                         ? game::ugc::modsPool
+                                         : game::ugc::usermapsPool;
+  game::ugc::UGCItem item{};
+
+  std::error_code ec;
+  for (const std::filesystem::directory_entry &entry :
+       std::filesystem::directory_iterator(server_downloads_folder(zoneType),
+                                           ec)) {
+    if (pool.count >= game::ugc::EXTENDED_WORKSHOP_DATA_POOL_SIZE) {
+      break;
+    }
+    if (!entry.is_directory(ec) || entry.path().extension() == ".deleting") {
+      continue;
+    }
+
+    populate_workshop_paths(&item, entry.path(), zoneType);
+    if (!std::filesystem::is_directory(entry.path() / "zone", ec)) {
+      utils::string::copy(item.absolutePathZoneFiles,
+                          entry.path().generic_string().c_str());
+    }
+    // Together with the path below it, this leads to the item's folder
+    utils::string::copy(item.absolutePathContentDirectory,
+                        server_downloads_root().generic_string().c_str());
+    utils::string::copy(
+        item.contentPathToZoneFiles,
+        (entry.path().parent_path().filename() / entry.path().filename())
+            .generic_string()
+            .c_str());
+    const std::string name = entry.path().filename().string();
+    utils::string::copy(item.title, name.c_str());
+    utils::string::copy(item.internalName, name.c_str());
+    utils::string::copy(item.publisherId, name.c_str());
+    item.publisherIdHash = game::ugc::UGC_Hash(item.publisherId);
+    load_workshop_data(&item);
+
+    const bool installed = std::any_of(
+        pool.data, pool.data + pool.count,
+        [&item](const game::ugc::UGCItem &other) {
+          return std::strcmp(other.publisherId, item.publisherId) == 0 ||
+                 std::strcmp(other.internalName, item.internalName) == 0;
+        });
+    if (!installed || is_preferred_folder(entry.path())) {
+      pool.data[pool.count++] = item;
+    }
   }
 }
 
@@ -877,14 +953,17 @@ std::string get_pending_download_reconnect() {
   return addr;
 }
 
-static std::mutex preferred_mutex;
-static std::vector<std::filesystem::path> preferred_folders;
-
 void prefer_folder(const std::filesystem::path &folder) {
   std::scoped_lock lock(preferred_mutex);
   // The last one wins between two copies of the same content
   std::erase(preferred_folders, folder);
   preferred_folders.insert(preferred_folders.begin(), folder);
+}
+
+bool drop_preferred_folders(
+    const std::function<bool(const std::filesystem::path &)> &should_drop) {
+  std::scoped_lock lock(preferred_mutex);
+  return std::erase_if(preferred_folders, should_drop) != 0;
 }
 
 void apply_preferred_folders(game::ugc::ExtendedUGCPool &pool) {
