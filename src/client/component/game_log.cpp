@@ -100,6 +100,16 @@ void log_chat([[maybe_unused]] const char *fmt, const int32_t mode,
                     clean_field(text).c_str());
 }
 
+// The game writes "map x; gametype y;", which tools don't see as the start of a
+// match because of the semicolons. This is how other Call of Duty games log it
+int32_t format_init_game(char *buffer, const int32_t size,
+                         [[maybe_unused]] const char *fmt, const char *map,
+                         const char *gametype) {
+  return _snprintf_s(buffer, size, _TRUNCATE,
+                     "InitGame: \\mapname\\%s\\g_gametype\\%s\n", map,
+                     gametype);
+}
+
 // The game only prints this to the console, but admin tools read the end of a
 // match from the log
 void log_shutdown_game() { game::G_LogPrintf("ShutdownGame:\n"); }
@@ -141,6 +151,7 @@ public:
     // string dvar we need to skip a bunch of related code to force it
     utils::hook::jump(0x1402AC00E_g, 0x1402AC061_g, true);
 
+    utils::hook::call(0x1402AC095_g, format_init_game);
     utils::hook::call(0x140298F9F_g, log_chat);
 
     game_event::on_g_shutdown_game(log_shutdown_game);

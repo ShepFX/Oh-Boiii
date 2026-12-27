@@ -276,6 +276,10 @@ and overall preferred approach.
    and updates the mod in `mods/` if a newer version is out. Add
    `-no-mod-update` to turn this off.
 
+### Admin Tools
+
+IW4MAdmin works with its own BOIII Parser. See [IW4MAdmin](docs/iw4madmin.md).
+
 ### Connection
 
 **Option 1: Server Browser**
