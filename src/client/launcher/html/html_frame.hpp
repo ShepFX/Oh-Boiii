@@ -43,6 +43,7 @@ public:
 private:
   HWND window_ = nullptr;
   bool use_legacy_browser_ = false;
+  bool own_navigation_ = false;
   CComPtr<ICoreWebView2Controller> webview_controller_;
   CComPtr<ICoreWebView2> webview_;
   CComPtr<IDispatch> host_object_;

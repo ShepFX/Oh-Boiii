@@ -276,6 +276,32 @@ void html_frame::configure_webview2() {
     settings->put_IsZoomControlEnabled(FALSE);
   }
 
+  // Any page shown in this window can call the launcher's functions, so it only
+  // ever shows pages this program loaded itself
+  using Microsoft::WRL::Callback;
+  EventRegistrationToken token{};
+  auto guard_result = this->webview_->add_NavigationStarting(
+      Callback<ICoreWebView2NavigationStartingEventHandler>(
+          [this](ICoreWebView2 *,
+                 ICoreWebView2NavigationStartingEventArgs *args) -> HRESULT {
+            const bool ours = std::exchange(this->own_navigation_, false);
+            return ours ? S_OK : args->put_Cancel(TRUE);
+          })
+          .Get(),
+      &token);
+  if (SUCCEEDED(guard_result)) {
+    guard_result = this->webview_->add_NewWindowRequested(
+        Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+            [](ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *args)
+                -> HRESULT { return args->put_Handled(TRUE); })
+            .Get(),
+        &token);
+  }
+  if (FAILED(guard_result)) {
+    this->handle_webview_error(guard_result);
+    return;
+  }
+
   const auto bridge = Microsoft::WRL::Make<webview_dispatch>(this);
   this->host_object_ = bridge.Get();
 
@@ -291,9 +317,11 @@ void html_frame::configure_webview2() {
 
   if (!this->pending_html_.empty()) {
     const auto html = to_wide(this->pending_html_);
+    this->own_navigation_ = true;
     this->webview_->NavigateToString(html.c_str());
   } else if (!this->pending_url_.empty()) {
     const auto url = to_wide(this->pending_url_);
+    this->own_navigation_ = true;
     this->webview_->Navigate(url.c_str());
   }
 }
@@ -372,6 +400,7 @@ bool html_frame::load_url(const std::string &url) {
     return true;
   }
   const auto value = to_wide(url);
+  this->own_navigation_ = true;
   return SUCCEEDED(this->webview_->Navigate(value.c_str()));
 }
 
@@ -400,6 +429,7 @@ bool html_frame::load_html(const std::string &html) {
     return true;
   }
   const auto value = to_wide(html);
+  this->own_navigation_ = true;
   return SUCCEEDED(this->webview_->NavigateToString(value.c_str()));
 }
 
