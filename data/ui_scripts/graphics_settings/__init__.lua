@@ -265,7 +265,7 @@ DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphics
   table.insert(videoSettings, {
     models = {
       label = "PLATFORM_MAX_FPS",
-      description = "PLATFORM_MAX_FPS_DESC",
+      description = Engine.Localize("PLATFORM_MAX_FPS_DESC") .. " Movement can feel off above 250 FPS.",
       profileVarName = "com_maxfps",
       lowValue = 0,
       highValue = 500,

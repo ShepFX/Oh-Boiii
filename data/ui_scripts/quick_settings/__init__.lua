@@ -172,7 +172,7 @@ DataSources.BoiiiQuickSettingsVideo = DataSourceHelpers.ListSetup("BoiiiQuickSet
     CoD.OptionsUtility.CreateDvarSettings(
       controller,
       "Max FPS",
-      "Cap your maximum framerate. 0 = unlimited.",
+      "Cap your maximum framerate. 0 = unlimited. Movement can feel off above 250 FPS.",
       "QuickSettings_maxfps",
       "com_maxfps",
       fpsOptions,
