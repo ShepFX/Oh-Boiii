@@ -32,13 +32,35 @@ DataSources.OptionPCGraphicsFsrSharpness = DataSourceHelpers.ListSetup("PC.Optio
   }
 end, true)
 
+-- The game goes to windowed mode when a full screen window loses focus, and then
+-- reads every setting again. Picks that haven't been applied yet are kept here, so
+-- FSR and the render resolution that goes with it can't be split up by that.
+local pendingGpuPreference = nil
+local pendingRenderResolution = nil
+local pendingDvars = {}
+
+local function clearPending()
+  pendingGpuPreference = nil
+  pendingRenderResolution = nil
+  pendingDvars = {}
+end
+
+local function getRenderResolution()
+  return pendingRenderResolution or tonumber(Engine.GetHardwareProfileValueAsString("r_sceneResolutionMultiplier"))
+end
+
+local function setRenderResolution(percent)
+  pendingRenderResolution = percent
+  Engine.SetHardwareProfileValue("r_sceneResolutionMultiplier", percent)
+end
+
 -- The game's own list goes up in steps of 10, so the resolution FSR picked has
 -- to be added or the option would show nothing
 DataSources.OptionPCGraphicsRenderResolution = DataSourceHelpers.ListSetup(
   "PC.OptionPCGraphicsRenderResolution",
   function()
     local width, height = string.match(Engine.GetHardwareProfileValueAsString("r_mode"), "(%d+)x(%d+)")
-    local current = tonumber(Engine.GetHardwareProfileValueAsString("r_sceneResolutionMultiplier"))
+    local current = getRenderResolution()
     local percentages = {}
     local listed = false
     for percent = 50, Engine.GetMaxSceneResolutionMultiplier(width, height), 10 do
@@ -64,9 +86,6 @@ DataSources.OptionPCGraphicsRenderResolution = DataSourceHelpers.ListSetup(
   true
 )
 
-local pendingGpuPreference = nil
-local pendingDvars = {}
-
 local function getDvarOption(dvar)
   return pendingDvars[dvar] or Engine.DvarInt(nil, dvar)
 end
@@ -75,8 +94,7 @@ end
 -- changed elsewhere, for example by resetting the settings
 local function getFsrMode()
   local mode = getDvarOption("boiii_fsr")
-  local resolution = tonumber(Engine.GetHardwareProfileValueAsString("r_sceneResolutionMultiplier"))
-  if mode ~= 0 and resolution ~= FSR_RENDER_RESOLUTION[mode] then
+  if mode ~= 0 and getRenderResolution() ~= FSR_RENDER_RESOLUTION[mode] then
     return 0
   end
   return mode
@@ -84,23 +102,31 @@ end
 
 local applyGraphicsOptions = ApplyPCGraphicsOptions
 ApplyPCGraphicsOptions = function(...)
+  if pendingRenderResolution ~= nil then
+    Engine.SetHardwareProfileValue("r_sceneResolutionMultiplier", pendingRenderResolution)
+  end
   applyGraphicsOptions(...)
   if pendingGpuPreference ~= nil then
-    local preference = pendingGpuPreference
-    pendingGpuPreference = nil
-    game.setgpupreference(preference)
+    game.setgpupreference(pendingGpuPreference)
   end
   for dvar, value in pairs(pendingDvars) do
     Engine.SetDvar(dvar, value)
   end
-  pendingDvars = {}
+  clearPending()
 end
 
 local revertGraphicsOptions = CoD.PCUtil.RevertUnsavedGraphicsOptions
 CoD.PCUtil.RevertUnsavedGraphicsOptions = function(...)
-  pendingGpuPreference = nil
-  pendingDvars = {}
+  clearPending()
   return revertGraphicsOptions(...)
+end
+
+-- The game calls this when the menu opens and once the changes were applied,
+-- reverted or reset, so a pick can't be left over from a menu that was closed
+local freeOptionsDirtyModel = CoD.PCUtil.FreeOptionsDirtyModel
+CoD.PCUtil.FreeOptionsDirtyModel = function(...)
+  clearPending()
+  return freeOptionsDirtyModel(...)
 end
 
 DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphicsVideo", function(controller)
@@ -184,6 +210,11 @@ DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphics
       label = "PLATFORM_SCENE_RESOLUTION_RATIO",
       description = "PLATFORM_SCENE_RESOLUTION_RATIO_DESC",
       profileVarName = "r_sceneResolutionMultiplier",
+      profileType = "function",
+      getFunction = getRenderResolution,
+      setFunction = function(_, value)
+        setRenderResolution(value)
+      end,
       datasource = "OptionPCGraphicsRenderResolution",
       widgetType = "dropdown",
       disabledFunction = function()
@@ -201,7 +232,7 @@ DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphics
       getFunction = getFsrMode,
       setFunction = function(_, value)
         pendingDvars["boiii_fsr"] = value
-        Engine.SetHardwareProfileValue("r_sceneResolutionMultiplier", FSR_RENDER_RESOLUTION[value])
+        setRenderResolution(FSR_RENDER_RESOLUTION[value])
       end,
       datasource = "OptionPCGraphicsFsr",
       widgetType = "dropdown",
