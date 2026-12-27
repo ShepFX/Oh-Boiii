@@ -194,7 +194,7 @@ void progress_ui::create_ui_thread() const {
     wd->self = this;
 
     hwnd_ =
-        CreateWindowExA(WS_EX_APPWINDOW, class_name.c_str(), "BOIII Updater",
+        CreateWindowExA(WS_EX_APPWINDOW, class_name.c_str(), "Oh-Boiii Updater",
                         WS_POPUP | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                         WINDOW_W, WINDOW_H, nullptr, nullptr, wc.hInstance, wd);
 

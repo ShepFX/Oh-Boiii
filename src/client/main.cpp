@@ -13,6 +13,7 @@
 #include <utils/io.hpp>
 #include <utils/nt.hpp>
 #include <utils/progress_ui.hpp>
+#include <utils/string.hpp>
 
 #include <steam/steam.hpp>
 #include <steam/voice.hpp>
@@ -128,6 +129,8 @@ constexpr const char SUPPORTED_CLIENT_PATCH_SHA1[] =
 
 // archive.org can take a while to start sending
 constexpr std::chrono::seconds CLIENT_PATCH_STALL_TIMEOUT = 45s;
+
+constexpr const char INSTALL_CLIENT_PATCH_FLAG[] = "install-client-patch";
 
 enum class client_binary_state : uint8_t {
   supported,
@@ -264,8 +267,8 @@ void close_running_client_binary_processes() {
 constexpr const char MANUAL_CLIENT_PATCH_MESSAGE[] =
     "Incompatible game version detected:\n"
     "The installed BlackOps3.exe version is not compatible with this "
-    "BOIII build.\n"
-    "This usually happens because Black Ops 3 was updated and BOIII "
+    "Oh-Boiii build.\n"
+    "This usually happens because Black Ops 3 was updated and Oh-Boiii "
     "needs the older compatible BlackOps3.exe version.\n"
     "To fix this, download the compatible BlackOps3.exe and replace the "
     "one in your game directory.\n"
@@ -275,16 +278,16 @@ std::string get_client_patch_prompt_message(const client_binary_state /*state*/,
                                             const bool close_running_game) {
   const char *close_message =
       close_running_game
-          ? "\n\nBlack Ops 3 is already running. BOIII will close it when "
+          ? "\n\nBlack Ops 3 is already running. Oh-Boiii will close it when "
             "the patch is ready, then continue launch."
           : "";
 
   return std::string(
              "The installed BlackOps3.exe version is not compatible with "
-             "this BOIII build.\n\n"
-             "This usually means Black Ops 3 was updated and BOIII needs "
+             "this Oh-Boiii build.\n\n"
+             "This usually means Black Ops 3 was updated and Oh-Boiii needs "
              "the older compatible BlackOps3.exe version.\n\n"
-             "BOIII can download and install the compatible BlackOps3.exe "
+             "Oh-Boiii can download and install the compatible BlackOps3.exe "
              "automatically before launch.") +
          close_message +
          "\n\nPress OK to download or cancel to attempt to proceed with "
@@ -297,7 +300,7 @@ bool prompt_to_install_client_patch(const client_binary_state state,
          MessageBoxA(
              nullptr,
              get_client_patch_prompt_message(state, close_running_game).c_str(),
-             "BOIII Patch Installer",
+             "Oh-Boiii Patch Installer",
              MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) ==
              IDOK;
 }
@@ -344,8 +347,12 @@ download_client_patch(const utils::progress_ui &progress, const char *url,
                       const std::filesystem::path &temp_binary) {
   std::ofstream temp_stream(temp_binary, std::ios::binary | std::ios::trunc);
   if (!temp_stream.is_open()) {
-    throw std::runtime_error("Failed to create the temporary patch file in "
-                             "your game directory.");
+    throw std::runtime_error(
+        "Windows doesn't let Oh-Boiii change files in your game folder:\n" +
+        std::filesystem::absolute(temp_binary).parent_path().string() +
+        "\n\nYour antivirus, or \"Controlled folder access\" in Windows "
+        "Security, may be blocking it. Allow Oh-Boiii there and start it "
+        "again.");
   }
 
   progress.set_marquee(true);
@@ -446,7 +453,7 @@ void install_supported_client_binary(
   if (is_client_binary_process_running()) {
     if (!allow_close_running_client_binary) {
       throw std::runtime_error(
-          "Black Ops 3 is still running, so BOIII cannot replace "
+          "Black Ops 3 is still running, so Oh-Boiii cannot replace "
           "BlackOps3.exe.");
     }
 
@@ -487,7 +494,7 @@ void install_supported_client_binary(
       classify_client_binary(client_binary);
   if (installed_state != client_binary_state::supported) {
     throw std::runtime_error("BlackOps3.exe was replaced, but the new file is "
-                             "still not compatible with this BOIII build.");
+                             "still not compatible with this Oh-Boiii build.");
   }
 
   installed = true;
@@ -498,6 +505,55 @@ void install_supported_client_binary(
   std::this_thread::sleep_for(350ms);
 }
 
+bool can_write_next_to(const std::filesystem::path &file) {
+  const std::wstring test_file = file.wstring() + L".boiii_write_test";
+  const HANDLE handle = CreateFileW(
+      test_file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+      FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  CloseHandle(handle);
+  return true;
+}
+
+// Only the file swap gets admin rights. The game itself keeps running without
+// them.
+void install_supported_client_binary_as_admin(
+    const std::filesystem::path &client_binary) {
+  const std::wstring self = utils::nt::library::get_by_address(
+                                &install_supported_client_binary_as_admin)
+                                .get_path()
+                                .wstring();
+  const std::wstring game_folder = std::filesystem::current_path().wstring();
+  const std::wstring arguments =
+      L"-" + utils::string::convert(INSTALL_CLIENT_PATCH_FLAG);
+
+  SHELLEXECUTEINFOW info{};
+  info.cbSize = sizeof(info);
+  info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+  info.lpVerb = L"runas";
+  info.lpFile = self.c_str();
+  info.lpParameters = arguments.c_str();
+  info.lpDirectory = game_folder.c_str();
+  info.nShow = SW_SHOWNORMAL;
+
+  if (ShellExecuteExW(&info) == FALSE || info.hProcess == nullptr) {
+    throw std::runtime_error(
+        "Replacing BlackOps3.exe in your game folder needs admin rights, and "
+        "Oh-Boiii didn't get them.\n\nYour own BlackOps3.exe was not "
+        "changed.\n\nStart Oh-Boiii again and choose Yes when Windows asks.");
+  }
+
+  WaitForSingleObject(info.hProcess, INFINITE);
+  CloseHandle(info.hProcess);
+
+  // The other process has already told the player what went wrong
+  if (classify_client_binary(client_binary) != client_binary_state::supported) {
+    throw patch_install_cancelled{};
+  }
+}
+
 void ensure_compatible_client_binary(
     const std::filesystem::path &client_binary) {
   const client_binary_state state = classify_client_binary(client_binary);
@@ -505,7 +561,11 @@ void ensure_compatible_client_binary(
   case client_binary_state::incompatible: {
     const bool close_running_game = is_client_binary_process_running();
     if (prompt_to_install_client_patch(state, close_running_game)) {
-      install_supported_client_binary(client_binary, close_running_game);
+      if (can_write_next_to(client_binary)) {
+        install_supported_client_binary(client_binary, close_running_game);
+      } else {
+        install_supported_client_binary_as_admin(client_binary);
+      }
     }
     break;
   }
@@ -746,7 +806,7 @@ bool resolve_game_path() {
 
   bool path_set = false;
 
-  html_window setup_window("BOIII - Game Setup", 480, 300,
+  html_window setup_window("Oh-Boiii - Game Setup", 480, 300,
                            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU);
 
   std::mutex setup_folder_mutex;
@@ -933,6 +993,18 @@ int main(int argc, char *argv[]) {
 
     try {
       validate_non_network_share();
+
+      if (utils::flags::has_flag(INSTALL_CLIENT_PATCH_FLAG)) {
+        const std::filesystem::path binary = "BlackOps3.exe";
+        if (classify_client_binary(binary) == client_binary_state::unreadable) {
+          throw std::runtime_error("There's no readable BlackOps3.exe in " +
+                                   std::filesystem::current_path().string());
+        }
+        install_supported_client_binary(binary,
+                                        is_client_binary_process_running());
+        return 0;
+      }
+
       remove_crash_file();
 
       if (!resolve_game_path()) {
