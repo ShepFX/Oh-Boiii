@@ -12,7 +12,7 @@
       <canvas id="emberCanvas" aria-hidden="true"></canvas>
       <nav class="nav-sidebar">
         <div class="nav-logo">
-          <span class="nav-logo-text">BO<em>3</em></span>
+          <span class="nav-logo-text">BO<em>III</em></span>
         </div>
         <div class="nav-items">
           <button
@@ -21,7 +21,11 @@
             data-page="main"
             title="Home"
           >
-            <span class="nav-icon">&#8962;</span>
+            <span class="nav-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 11l8-7 8 7v9h-5.5v-6h-5v6H4z" />
+              </svg>
+            </span>
             <span class="nav-label">Home</span>
           </button>
           <button
@@ -30,7 +34,11 @@
             data-page="workshop"
             title="Workshop"
           >
-            <span class="nav-icon">&#9638;</span>
+            <span class="nav-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4 16v4h16v-4" />
+              </svg>
+            </span>
             <span class="nav-label">Workshop</span>
           </button>
           <button
@@ -39,7 +47,11 @@
             data-page="library"
             title="Library"
           >
-            <span class="nav-icon">&#9776;</span>
+            <span class="nav-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />
+              </svg>
+            </span>
             <span class="nav-label">Library</span>
           </button>
           <button
@@ -101,8 +113,10 @@
               aria-expanded="false"
               aria-controls="launchDropdown"
             >
-              <span class="gear-btn-icon">&#9655;</span>
-              <span class="gear-btn-label">Launch Options</span>
+              Launch Options
+              <svg viewBox="0 0 12 8" aria-hidden="true">
+                <path d="M1.5 1.5L6 6l4.5-4.5" />
+              </svg>
             </button>
             <div class="launch-dropdown" id="launchDropdown">
               <div class="launch-dropdown-header">Launch Options</div>
@@ -249,45 +263,40 @@
             </div>
           </div>
           <div class="home-panel">
-            <h1>
-              <span class="title-white title-big">S</span
-              ><span class="title-white">HEP</span>
-              <span class="title-gap"></span>
-              <span class="title-orange">BO3</span>
-            </h1>
+            <h1>Oh-<span class="title-orange">Boiii</span></h1>
             <p class="description">
-              Call of Duty: Black Ops 3 enhanced with our modifications.
-              Experience the full campaign, multiplayer, and zombies modes with
-              improved stability and additional features.
+              A Black Ops 3 client for campaign, multiplayer and zombies, with
+              custom maps and mods downloaded as you join.
             </p>
-            <div class="home-badges" aria-label="Launcher features">
-              <span>Seamless FastDL</span>
-              <span>Workshop ready</span>
-              <span>Community client</span>
-            </div>
             <div class="main-content">
-              <div class="play-section">
-                <button type="button" class="btn-play-large" id="playBtn">
-                  &#9654; PLAY
-                </button>
-              </div>
+              <button type="button" class="btn-play-large" id="playBtn">
+                <svg viewBox="0 0 17 20" aria-hidden="true">
+                  <path d="M0 0l17 10L0 20z" />
+                </svg>
+                Play
+              </button>
               <div class="player-section">
                 <div class="player-label">Player Name</div>
-                <div class="input-wrap">
-                  <div class="corner-bl"></div>
-                  <div class="corner-br"></div>
-                  <input
-                    type="text"
-                    class="player-input"
-                    id="playerName"
-                    placeholder="Enter your name..."
-                    maxlength="16"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                </div>
+                <input
+                  type="text"
+                  class="player-input"
+                  id="playerName"
+                  placeholder="Enter your name..."
+                  maxlength="16"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
               </div>
-              <div class="action-buttons">
+              <div class="home-actions">
+                <button type="button" class="btn" id="verifyBtn">
+                  Verify Game Files
+                </button>
+                <button type="button" class="btn" id="setPathBtn">
+                  Change Game Path
+                </button>
+                <button type="button" class="btn" id="manageInstallBtn">
+                  Manage Install
+                </button>
                 <button
                   type="button"
                   class="btn"
@@ -299,19 +308,8 @@
                 >
                   GitHub
                 </button>
-                <button type="button" class="btn" id="manageInstallBtn">
-                  Manage
-                </button>
               </div>
-              <div class="main-lower-group">
-                <button type="button" class="btn btn-full" id="verifyBtn">
-                  Verify Game Files
-                </button>
-                <button type="button" class="btn btn-full" id="setPathBtn">
-                  Change Game Path
-                </button>
-                <div id="currentPathDisplay" class="path-display"></div>
-              </div>
+              <div id="currentPathDisplay" class="path-display"></div>
             </div>
           </div>
         </div>
@@ -2737,17 +2735,7 @@
               >
                 <div class="settings-section">
                   <div class="settings-section-title">Steam Update Fix</div>
-                  <div
-                    style="
-                      display: flex;
-                      flex-direction: column;
-                      gap: 12px;
-                      padding: 12px 16px;
-                      background: rgba(12, 11, 10, 0.5);
-                      border: 1px solid rgba(68, 65, 63, 0.22);
-                      border-radius: 8px;
-                    "
-                  >
+                  <div class="settings-card">
                     <div>
                       <div class="settings-row-label">
                         Previous BlackOps3.exe
@@ -2762,7 +2750,6 @@
                     <button
                       type="button"
                       class="btn btn-primary"
-                      style="margin-top: 20px"
                       onclick="
                         window
                           .getExternal()
@@ -2792,7 +2779,7 @@
                         Apply a predefined graphics configuration
                       </div>
                     </div>
-                    <div style="display: flex; gap: 8px; align-items: center">
+                    <div class="settings-control">
                       <select
                         class="settings-select"
                         id="settingsGraphicsPreset"
