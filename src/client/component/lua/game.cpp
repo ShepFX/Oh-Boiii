@@ -735,19 +735,6 @@ luaReturnCount_e getrawserverinfo(lua_State *luaVM) {
   });
 }
 
-// The name to suggest, empty if the player already picked one
-luaReturnCount_e getsuggestedname(lua_State *luaVM) {
-  return call(luaVM, []() -> std::string {
-    return name::get_chosen_name() ? "" : name::get_player_name();
-  });
-}
-
-luaReturnCount_e chooseplayername(lua_State *luaVM) {
-  return call(luaVM, [](const std::string &name) -> bool {
-    return name::choose_typed_name(name);
-  });
-}
-
 class component final : public generic_component {
   DEFINE_COMPONENT_NAME("lua/game");
 
@@ -862,10 +849,6 @@ public:
                                   getgpupreference>(),
         lua_state::luaL_LoggedReg<"game", "setgpupreference",
                                   setgpupreference>(),
-        lua_state::luaL_LoggedReg<"game", "getsuggestedname",
-                                  getsuggestedname>(),
-        lua_state::luaL_LoggedReg<"game", "chooseplayername",
-                                  chooseplayername>(),
         {.name = nullptr, .function = nullptr},
     };
     lua_state::register_library("game", GameLibrary);

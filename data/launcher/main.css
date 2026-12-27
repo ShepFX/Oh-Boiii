@@ -551,6 +551,13 @@ h1 {
   width: 100%;
 }
 
+.player-hint {
+  margin-bottom: 10px;
+  font-size: 0.9rem;
+  text-align: center;
+  color: #e2ded9;
+}
+
 .player-label {
   font-size: 0.68rem;
   font-weight: 600;

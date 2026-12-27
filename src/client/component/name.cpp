@@ -71,13 +71,38 @@ std::string clean_name(const std::string &name,
   return result;
 }
 
+std::string strip_color_codes(const std::string &s) {
+  std::string result;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (i + 1 < s.size() && s[i] == '^' && s[i + 1] >= '0' && s[i + 1] <= '9') {
+      ++i;
+    } else {
+      result += s[i];
+    }
+  }
+  return result;
+}
+
+// Names the client fills in by itself, and ones that show up as nothing. Proton
+// calls every user "steamuser".
+bool is_placeholder(const std::string &name) {
+  std::string shown = strip_color_codes(name);
+  utils::string::trim(shown);
+  shown = utils::string::to_lower(shown);
+  constexpr std::string_view neutral = "player";
+  const bool is_neutral =
+      shown.size() == neutral.size() + 4 && shown.starts_with(neutral) &&
+      std::ranges::all_of(shown.substr(neutral.size()),
+                          [](const char c) { return c >= '0' && c <= '9'; });
+  return shown.empty() || is_neutral || shown == "steamuser" ||
+         shown == "unknown soldier" || shown.starts_with("enter your name");
+}
+
 // Older versions saved the Windows username as the player's name without
 // asking. It's often someone's real name, so it doesn't count as chosen.
 bool is_old_default(const std::string &name) {
   const std::string windows_name = utils::nt::get_user_name();
-  // Proton calls every user "steamuser"
-  return name == "Unknown Soldier" || name == "steamuser" ||
-         name == clean_name(windows_name) ||
+  return name == clean_name(windows_name) ||
          name == clean_name(windows_name, max_typed_name_length);
 }
 
@@ -100,7 +125,7 @@ std::string get_default_name() {
 }
 
 bool choose_name(const std::string &new_name) {
-  if (new_name.empty())
+  if (is_placeholder(new_name))
     return false;
   player_name.access([&](std::string &name) { name = new_name; });
   utils::properties::store(name_property, new_name);
@@ -112,18 +137,6 @@ void load_player_name() {
   const std::optional<std::string> chosen = get_chosen_name();
   const std::string name = chosen ? *chosen : get_default_name();
   player_name.access([&](std::string &current) { current = name; });
-}
-
-std::string strip_color_codes(const std::string &s) {
-  std::string result;
-  for (size_t i = 0; i < s.size(); ++i) {
-    if (i + 1 < s.size() && s[i] == '^' && s[i + 1] >= '0' && s[i + 1] <= '9') {
-      ++i;
-    } else {
-      result += s[i];
-    }
-  }
-  return result;
 }
 
 bool is_syncable(const game::net::netadr_t &address) {
@@ -368,10 +381,14 @@ void clear_on_disconnect() {
 std::optional<std::string> get_chosen_name() {
   const std::string name =
       clean_name(utils::properties::load(name_property).value_or(""));
-  if (name.empty() ||
+  if (is_placeholder(name) ||
       (!utils::properties::load(name_chosen_property) && is_old_default(name)))
     return std::nullopt;
   return name;
+}
+
+bool is_usable_name(const std::string &name) {
+  return !is_placeholder(clean_name(name, max_typed_name_length));
 }
 
 bool choose_typed_name(const std::string &name) {
@@ -433,6 +450,8 @@ struct component final : generic_component {
         const std::string new_name = clean_name(params[1]);
         if (choose_name(new_name))
           toast::success("Name Changed", new_name);
+        else
+          toast::error("Name Not Changed", "Pick a name of your own");
       });
 
       network::on(sync_packet_name, receive_override);
