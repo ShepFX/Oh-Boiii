@@ -128,61 +128,6 @@ bool has_usermap(const std::string_view &internal_id) {
   return false;
 }
 
-std::string resolve_mod_workshop_id(const std::string_view &mod_name) {
-  for (uint32_t i = 0; i < game::ugc::modsPool.count; ++i) {
-    const game::ugc::UGCItem *mod_data = &game::ugc::modsPool.data[i];
-    if (mod_data->internalName == mod_name &&
-        utils::string::is_numeric(mod_data->publisherId)) {
-      return mod_data->publisherId;
-    }
-  }
-
-  std::error_code ec;
-  std::filesystem::path mods_dir("mods");
-  if (std::filesystem::exists(mods_dir, ec)) {
-    for (const std::filesystem::directory_entry &entry :
-         std::filesystem::directory_iterator(mods_dir, ec)) {
-      if (!entry.is_directory(ec))
-        continue;
-
-      std::filesystem::path ws_json = entry.path() / "zone" / "workshop.json";
-      if (!std::filesystem::exists(ws_json, ec))
-        continue;
-
-      const std::string json_str = utils::io::read_file(ws_json.string());
-      if (json_str.empty())
-        continue;
-
-      rapidjson::Document doc;
-      if (doc.Parse(json_str.c_str()).HasParseError() || !doc.IsObject())
-        continue;
-
-      rapidjson::Document::MemberIterator folder_it =
-          doc.FindMember("FolderName");
-      if (folder_it != doc.MemberEnd() && folder_it->value.IsString()) {
-        if (std::string(folder_it->value.GetString()) == mod_name) {
-          rapidjson::Document::MemberIterator pub_it =
-              doc.FindMember("PublishedFileId");
-          if (pub_it != doc.MemberEnd() && pub_it->value.IsString()) {
-            std::string pfid = pub_it->value.GetString();
-            if (utils::string::is_numeric(pfid.data()))
-              return pfid;
-          }
-          rapidjson::Document::MemberIterator pubid_it =
-              doc.FindMember("PublisherID");
-          if (pubid_it != doc.MemberEnd() && pubid_it->value.IsString()) {
-            std::string pid = pubid_it->value.GetString();
-            if (utils::string::is_numeric(pid.data()))
-              return pid;
-          }
-        }
-      }
-    }
-  }
-
-  return {};
-}
-
 uint32_t get_xzone_index_by_name(const char *zone_name) {
   const xzone::ZonePool<XZoneName> &zone_names = *xzone::g_zoneNames;
   const uint32_t count =
@@ -934,25 +879,6 @@ bool is_any_download_active() {
          fastdl::is_syncing();
 }
 
-static std::mutex reconnect_mutex;
-static std::string pending_download_reconnect_address;
-
-void set_pending_download_reconnect(const std::string_view &address) {
-  std::scoped_lock lock(reconnect_mutex);
-  // Don't overwrite if a download is already active, preserve the original
-  // server
-  if (pending_download_reconnect_address.empty() || !is_any_download_active()) {
-    pending_download_reconnect_address = address;
-  }
-}
-
-std::string get_pending_download_reconnect() {
-  std::scoped_lock lock(reconnect_mutex);
-  const std::string addr = std::move(pending_download_reconnect_address);
-  pending_download_reconnect_address.clear();
-  return addr;
-}
-
 void prefer_folder(const std::filesystem::path &folder) {
   std::scoped_lock lock(preferred_mutex);
   // The last one wins between two copies of the same content
@@ -1316,120 +1242,16 @@ workshop_info get_steam_workshop_info(const std::string_view &workshop_id) {
   return info;
 }
 
-void offer_download(game::ZoneType zoneType, const std::string_view &name,
-                    const std::string_view &workshop_id) {
-  // Steam can take a while to answer, so not on the main thread
-  scheduler::once(
-      [zoneType, name = std::string(name), id = std::string(workshop_id)] {
-        const workshop_info info = get_steam_workshop_info(id);
-        std::string message = std::format("{}  '{}' was not found.\n",
-                                          game::toString(zoneType), name);
-        if (name != id)
-          message += std::format("Workshop ID: {}\n", id);
-        if (!info.title.empty())
-          message += "Title: " + info.title + "\n";
-        if (info.file_size > 0)
-          message += "Size: " + human_readable_size(info.file_size) + "\n";
-        message += "\nDo you want to download it from the Steam Workshop?";
-        downloads_ui::show_confirmation(
-            std::format("Download {}?", game::toString(zoneType)), message,
-            [id, zoneType] { start_download(id, zoneType); });
-      },
-      scheduler::pipeline::slow);
-}
-
-bool is_busy_downloading() {
-  if (downloading_workshop_item.load() || launcher_downloading.load() ||
-      fastdl::is_syncing()) {
-    scheduler::once(
-        [] {
-          game::ui::UI_OpenErrorPopupWithMessage(
-              game::LOCAL_CLIENT_0, game::errorCode::UI,
-              "You are already downloading an item in the background. You can "
-              "download only one item at a time.");
-        },
-        scheduler::pipeline::main);
-    return true;
-  }
-  return false;
-}
-
 bool is_stock_map(const std::string_view &mapname) {
   return is_official_map(mapname);
 }
 
-bool check_valid_usermap_id(const std::string_view &mapname,
-                            const std::string_view &pub_id,
-                            const std::string_view &workshop_id) {
-  if (is_official_map(mapname.data())) {
-    if (!DB_ValidFastFile(mapname.data(), 0)) {
-      queue_dlc_popup(mapname);
-      return false;
-    }
-  } else {
-    if (!has_usermap(mapname.data())) {
-      if (is_busy_downloading()) {
-        return false;
-      }
-      if (utils::string::is_numeric(mapname.data())) {
-        offer_download(game::ZoneType::USERMAP, mapname, mapname);
-      } else if (!workshop_id.empty() &&
-                 utils::string::is_numeric(workshop_id.data())) {
-        offer_download(game::ZoneType::USERMAP, mapname, workshop_id);
-      } else {
-        const std::string name_copy = std::string(mapname);
-        scheduler::once(
-            [name_copy] {
-              game::ui::UI_OpenErrorPopupWithMessage(
-                  game::LOCAL_CLIENT_0, game::errorCode::UI,
-                  utils::string::va(
-                      "Missing usermap: %s\n\nThis server doesn't offer it "
-                      "as a download. Subscribe to it on the Steam Workshop, "
-                      "or ask the server owner to turn on sv_wwwDownload.",
-                      name_copy.c_str()));
-            },
-            scheduler::pipeline::main);
-      }
-      return false;
-    }
+bool check_stock_map(const std::string_view &mapname) {
+  if (is_official_map(mapname) && !DB_ValidFastFile(mapname.data(), 0)) {
+    queue_dlc_popup(mapname);
+    return false;
   }
-
   return true;
-}
-
-void offer_mod_from_workshop(const std::string &mod,
-                             const std::string &workshop_id) {
-  const std::string resolved_id =
-      utils::string::is_numeric(mod.data())
-          ? mod
-          : (!workshop_id.empty() && utils::string::is_numeric(workshop_id)
-                 ? workshop_id
-                 : resolve_mod_workshop_id(mod));
-  if (resolved_id.empty()) {
-    scheduler::once(
-        [mod] {
-          game::ui::UI_OpenErrorPopupWithMessage(
-              game::LOCAL_CLIENT_0, game::errorCode::UI,
-              utils::string::va(
-                  "Could not download mod %s: workshop ID is not provided by "
-                  "server and does not have FastDL setup",
-                  mod.c_str()));
-        },
-        scheduler::pipeline::main);
-  } else {
-    offer_download(game::ZoneType::MOD, mod, resolved_id);
-  }
-}
-
-bool check_valid_mod_id(const std::string_view &mod,
-                        const std::string_view &workshop_id) {
-  if (mod.empty() || mod == "usermaps" || has_mod(mod)) {
-    return true;
-  }
-  if (!is_busy_downloading()) {
-    offer_mod_from_workshop(std::string(mod), std::string(workshop_id));
-  }
-  return false;
 }
 
 bool mod_load_requires_fs_reinitialization(const std::string_view &mod_name) {

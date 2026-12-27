@@ -22,11 +22,10 @@ int get_workshop_retry_attempts();
 
 std::string get_mod_publisher_id();
 std::string get_mod_resized_name();
-bool check_valid_usermap_id(const std::string_view &mapname,
-                            const std::string_view &pub_id,
-                            const std::string_view &workshop_id);
-bool check_valid_mod_id(const std::string_view &pub_id,
-                        const std::string_view &workshop_id);
+bool has_mod(const std::string_view &pub_id);
+bool has_usermap(const std::string_view &internal_id);
+// False if it's a stock map the player hasn't got. They're told so.
+bool check_stock_map(const std::string_view &mapname);
 bool is_stock_map(const std::string_view &mapname);
 // Makes the game use this copy of a map or mod if there are several
 void prefer_folder(const std::filesystem::path &folder);
@@ -50,9 +49,6 @@ void setup_same_mod_as_host(game::LocalClientNum_t localClientNum,
                             const std::string_view &usermap,
                             const std::string_view &mod,
                             bool force_fs_reinit = false);
-
-void set_pending_download_reconnect(const std::string_view &address);
-std::string get_pending_download_reconnect();
 
 std::uint64_t compute_folder_size_bytes(const std::filesystem::path &folder);
 std::string human_readable_size(std::uint64_t bytes);
@@ -115,7 +111,8 @@ std::filesystem::path find_loaded(const std::string_view &id);
 bool delete_installed(const std::string_view &id, std::string &error);
 std::filesystem::path install_folder(const std::filesystem::path &download,
                                      const std::string_view &id,
-                                     game::ZoneType type);
+                                     game::ZoneType type,
+                                     const std::filesystem::path &root = {});
 void request_content_reload(const std::string_view &finished_title = {});
 
 struct download_status {
@@ -142,6 +139,10 @@ struct download_job {
   const std::atomic<bool> *cancel{};
   const std::atomic<bool> *pause{};
   std::function<void(const download_status &)> report;
+  // Where to install it, if not with what the player installed
+  std::filesystem::path destination{};
+  // Asked before it's installed. Counts as cancelled if it returns false.
+  std::function<bool(const std::filesystem::path &folder)> accept{};
 };
 
 download_result download_item(const download_job &job,

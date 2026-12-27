@@ -222,7 +222,8 @@ local function openQuestion(root, controller, id, title, message)
   end
 
   CoD.OverlayUtility.AddSystemOverlay(QUESTION_OVERLAY, {
-    menuName = "SystemOverlay_Compact",
+    -- The compact one has no room for more than three lines of text
+    menuName = "SystemOverlay_Full",
     title = title,
     description = message,
     categoryType = CoD.OverlayUtility.OverlayTypes.GenericMessage,
@@ -235,12 +236,14 @@ local function openQuestion(root, controller, id, title, message)
     end,
   })
 
-  local overlay = CoD.OverlayUtility.CreateOverlay(controller, menu, QUESTION_OVERLAY)
-  if type(overlay) ~= "table" or type(overlay.close) ~= "function" then
+  local overlay = CoD.OverlayUtility.CreateOverlay(controller, menu, QUESTION_OVERLAY) or findTopMenu(root)
+  if not overlay or overlay == menu then
     return false
   end
+  root.questionOverlay = overlay
   -- Backing out means no. This does nothing if a button was used.
   LUI.OverrideFunction_CallOriginalSecond(overlay, "close", function()
+    root.questionOverlay = nil
     game.answerquestion(id, false)
   end)
   return true
@@ -286,6 +289,12 @@ local function update(root)
   -- When a question can't be shown here, the client shows it another way
   local state = game.polldownloads(canAsk)
   updatePanel(root, state)
+
+  if root.questionOverlay and state.question_id ~= handledQuestion then
+    -- It was answered or called off somewhere else
+    GoBack(root.questionOverlay, controller)
+    root.questionOverlay = nil
+  end
 
   if not state.question_id then
     canAsk = true

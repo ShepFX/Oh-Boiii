@@ -27,6 +27,8 @@ bool is_lobby_peer(const game::net::netadr_t &address);
 std::vector<game::net::netadr_t> get_lobby_peers();
 bool has_party_lobby();
 bool in_game_lobby_of(const game::net::netadr_t &host);
+// Someone else's party or match lobby, but not that of a dedicated server
+bool in_friends_lobby();
 void join_server_lobby(const game::net::netadr_t &server);
 void leave_server_lobby();
 bool has_party_members();

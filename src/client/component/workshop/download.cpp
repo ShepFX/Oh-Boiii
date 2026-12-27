@@ -195,21 +195,8 @@ download_result run_download(const std::string_view &id, game::ZoneType type,
 
   if (result == download_result::success) {
     request_content_reload(title);
-    const std::string reconnect = get_pending_download_reconnect();
-    const bool more =
-        std::ranges::any_of(queue::list(), [](const queue::entry &e) {
-          return e.state == queue::item_state::queued;
-        });
     scheduler::once(
-        [title, reconnect, more] {
-          if (!reconnect.empty() && !more && !game::com::Com_IsInGame()) {
-            game::cbuf::Cbuf_AddText(
-                game::LOCAL_CLIENT_0,
-                utils::string::va("connect %s\n", reconnect.c_str()));
-          } else {
-            toast::success("Download finished", title + " is ready.");
-          }
-        },
+        [title] { toast::success("Download finished", title + " is ready."); },
         scheduler::pipeline::main);
   } else {
     scheduler::once(
@@ -320,11 +307,14 @@ download_result download_item(const download_job &job,
   if (cancelled(job))
     result = download_result::cancelled;
 
+  if (result == download_result::success && job.accept && !job.accept(finished))
+    result = download_result::cancelled;
+
   if (result == download_result::success) {
     if (job.report)
       job.report({"Installing..."});
     const std::filesystem::path target =
-        install_folder(finished, job.id, job.type);
+        install_folder(finished, job.id, job.type, job.destination);
     if (target.empty())
       result = download_result::install_failed;
     else if (installed)

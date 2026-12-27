@@ -15,6 +15,7 @@
 #include "profile_infos.hpp"
 #include "scheduler.hpp"
 #include "toast.hpp"
+#include "workshop/join_content.hpp"
 #include "workshop/workshop.hpp"
 
 #include <utils/concurrency.hpp>
@@ -642,20 +643,13 @@ void handle_connect_query_response(const bool success,
     const std::string usermap_id =
         usermap_item.has_value() ? usermap_item->get().publisherId : "";
 
-    if (mapname == "core_frontend" ||
-        (workshop::check_valid_usermap_id(mapname, usermap_id, workshop_id) &&
-         workshop::check_valid_mod_id(mod_id, {}))) {
-      connect_in_mode(target, mode, mapname, gametype, usermap_id, mod_id,
-                      lobby);
-    } else {
-      printf("Connect failed: Missing or invalid workshop/map dependencies for "
-             "server %s.\n",
-             addr_str.c_str());
-      toast::show("Connect failed", "Missing workshop/map dependencies",
-                  "t7_icon_connect_overlays");
-      // Save download reconnect
-      workshop::set_pending_download_reconnect(addr_str);
-    }
+    connect_in_mode(target, mode, mapname, gametype, usermap_id, mod_id, lobby);
+  };
+  // The match may have moved on during a download
+  const auto join_again = [addr_str] {
+    game::cbuf::Cbuf_AddText(
+        game::LOCAL_CLIENT_0,
+        utils::string::va("connect %s\n", addr_str.c_str()));
   };
 
   fastdl::server_content content{};
@@ -679,14 +673,28 @@ void handle_connect_query_response(const bool success,
 
   scheduler::once(
       [=] {
+        workshop::stop_join_download();
         fastdl::sync(content, [=](const fastdl::sync_result result) {
-          if (result == fastdl::sync_result::unchanged) {
-            join();
-          } else if (result == fastdl::sync_result::updated) {
-            // The match may have moved on during the download
-            game::cbuf::Cbuf_AddText(
-                game::LOCAL_CLIENT_0,
-                utils::string::va("connect %s\n", addr_str.c_str()));
+          if (result == fastdl::sync_result::updated) {
+            join_again();
+          } else if (result == fastdl::sync_result::unchanged) {
+            if (mapname == "core_frontend") {
+              join();
+              return;
+            }
+            if (!workshop::check_stock_map(mapname)) {
+              return;
+            }
+            // The server can't send what's missing itself
+            workshop::get_missing_content(
+                content.server_name, content.items,
+                [=](const workshop::join_content missing) {
+                  if (missing == workshop::join_content::ready) {
+                    join();
+                  } else if (missing == workshop::join_content::downloaded) {
+                    join_again();
+                  }
+                });
           }
         });
       },

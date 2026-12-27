@@ -11,10 +11,12 @@
 #include <component/gpu.hpp>
 #include <component/lua/lua_state.hpp>
 #include <component/name.hpp>
+#include <component/nat.hpp>
 #include <component/network.hpp>
 #include <component/scheduler.hpp>
 #include <component/server_list.hpp>
 #include <component/toast.hpp>
+#include <component/workshop/join_content.hpp>
 #include <component/workshop/workshop.hpp>
 #include <loader/component_loader.hpp>
 
@@ -505,9 +507,16 @@ luaReturnCount_e offercustommap(lua_State *luaVM) {
                              : "";
   const bool numeric = !id.empty() && utils::string::is_numeric(id);
   static std::string offered;
-  if (numeric && std::exchange(offered, id) != id) {
-    scheduler::once([id] { workshop::check_valid_usermap_id(id, id, id); },
-                    scheduler::pipeline::slow);
+  // The host picked a map we don't have. Our own lobby can also still name the
+  // map of a server we didn't join.
+  if (numeric && nat::in_friends_lobby() && std::exchange(offered, id) != id) {
+    scheduler::once(
+        [id] {
+          workshop::get_missing_content("Your friend's map",
+                                        {{game::ZoneType::USERMAP, id, id}},
+                                        [](workshop::join_content) {});
+        },
+        scheduler::pipeline::main);
   }
   lua_pushboolean(luaVM, numeric ? htrue : hfalse);
   return luaReturnCount_e::ONE;
