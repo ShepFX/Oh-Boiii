@@ -698,8 +698,21 @@
         } catch (e) {}
       }
     }
+    // The client decides which names count, so a made-up one can't be used
+    function updatePlayButton() {
+      var usable = false;
+      try {
+        usable = getExternal().checkPlayerName(window.getPlayerName()) === "ok";
+      } catch (e) {}
+      document.getElementById("playBtn").disabled = !usable;
+      document.getElementById("playerNameHint").style.display = usable
+        ? "none"
+        : "";
+    }
+    updatePlayButton();
     if (playerName) {
       playerName.addEventListener("input", function () {
+        updatePlayButton();
         if (saveTimer) clearTimeout(saveTimer);
         saveTimer = setTimeout(saveName, 500);
       });
@@ -708,6 +721,7 @@
           clearTimeout(saveTimer);
           saveTimer = null;
         }
+        updatePlayButton();
         saveName();
       });
     }

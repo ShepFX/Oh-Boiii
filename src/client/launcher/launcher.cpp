@@ -2015,6 +2015,14 @@ bool run() {
         });
 
     window.get_html_frame()->register_callback(
+        "checkPlayerName",
+        [](const std::vector<html_argument> &params) -> CComVariant {
+          const bool usable = !params.empty() && params[0].is_string() &&
+                              name::is_usable_name(params[0].get_string());
+          return CComVariant(usable ? "ok" : "invalid_name");
+        });
+
+    window.get_html_frame()->register_callback(
         "savePlayerName",
         [](const std::vector<html_argument> &params) -> CComVariant {
           if (!params.empty() && params[0].is_string()) {
@@ -3007,9 +3015,9 @@ bool run() {
     window.get_html_frame()->register_callback(
         "launchGame",
         [&](const std::vector<html_argument> &params) -> CComVariant {
-          // Without one, the game asks for a name in its own menus
-          if (!params.empty() && params[0].is_string())
-            name::choose_typed_name(params[0].get_string());
+          if (params.empty() || !params[0].is_string() ||
+              !name::choose_typed_name(params[0].get_string()))
+            return CComVariant("invalid_name");
 
           std::string option_list{};
           if (params.size() >= 2 && params[1].is_string()) {
@@ -3035,9 +3043,9 @@ bool run() {
     window.get_html_frame()->register_callback(
         "runGame",
         [&](const std::vector<html_argument> &params) -> CComVariant {
-          // Without one, the game asks for a name in its own menus
-          if (!params.empty() && params[0].is_string())
-            name::choose_typed_name(params[0].get_string());
+          if (params.empty() || !params[0].is_string() ||
+              !name::choose_typed_name(params[0].get_string()))
+            return CComVariant("invalid_name");
 
           std::string option_list{};
           if (params.size() >= 2 && params[1].is_string()) {
