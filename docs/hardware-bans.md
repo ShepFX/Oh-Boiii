@@ -7,22 +7,22 @@ their PC, so that a new player ID isn't enough to get back in.
 
 Type these in the server's console or send them over rcon:
 
-| Command                                 | What it does                              |
-| :-------------------------------------- | :---------------------------------------- |
-| `hwban <player number> [reason]`        | Bans and drops a player on the server     |
-| `hwbanlist`                             | Lists the bans and their numbers          |
-| `hwunban <ban number>`                  | Removes a ban                             |
+| Command                          | What it does                          |
+| :------------------------------- | :------------------------------------ |
+| `hwban <player number> [reason]` | Bans and drops a player on the server |
+| `hwbanlist`                      | Lists the bans and their numbers      |
+| `hwunban <ban number>`           | Removes a ban                         |
 
 `status` shows the player numbers. A banned player who tries to join is told
 they are banned, and the reason if you gave one.
 
 `sv_hardwareId` sets how hardware IDs are used:
 
-| Value | Meaning                                                                |
-| :---- | :--------------------------------------------------------------------- |
-| `0`   | Off. Players aren't asked, and bans only go by player ID               |
-| `1`   | Ask players for one, but let them in without it (the default)          |
-| `2`   | Refuse players who don't send one, such as those on boiii-free         |
+| Value | Meaning                                                        |
+| :---- | :------------------------------------------------------------- |
+| `0`   | Off. Players aren't asked, and bans only go by player ID       |
+| `1`   | Ask players for one, but let them in without it (the default)  |
+| `2`   | Refuse players who don't send one, such as those on boiii-free |
 
 The server keeps two files in `boiii_players/user/`:
 
@@ -53,8 +53,8 @@ everywhere. Hardware IDs don't change that.
 ## What it can't do
 
 The ID comes from the player's own PC, so someone who changes the client can
-send a false one. It makes a ban harder to dodge, not impossible, and it is never
-used to prove who a player is. That is what the player's key is for.
+send a false one. It makes a ban harder to dodge, not impossible, and it is
+never used to prove who a player is. That is what the player's key is for.
 
 A new motherboard gives a new ID. So does reinstalling Windows, if the board has
 no UUID of its own. Someone who buys a banned player's motherboard gets their
@@ -64,5 +64,5 @@ ban with it.
 
 A hardware ID counts as personal data in places such as the UK and the EU, even
 scrambled. Tell your players that you use one, what for and how long you keep
-bans, and remove a ban's entry when you no longer need it. Set `sv_hardwareId` to
-`0` if you don't want to handle this data.
+bans, and remove a ban's entry when you no longer need it. Set `sv_hardwareId`
+to `0` if you don't want to handle this data.
