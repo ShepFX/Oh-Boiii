@@ -8,6 +8,7 @@
 #include <utils/string.hpp>
 
 #include "component/auth.hpp"
+#include "component/name.hpp"
 #include "component/workshop/workshop.hpp"
 #include "html/html_window.hpp"
 #include "launcher.hpp"
@@ -45,16 +46,6 @@
 namespace launcher {
 namespace {
 const std::filesystem::path &get_steam_workshop_path();
-
-std::string sanitize_player_name(const std::string &name) {
-  std::string result;
-  for (const char c : name) {
-    const uint8_t uc = static_cast<uint8_t>(c);
-    if (uc >= 32 && uc <= 126)
-      result += c;
-  }
-  return result;
-}
 
 const std::filesystem::path &get_binds_file() {
   static const std::filesystem::path result =
@@ -1943,29 +1934,14 @@ bool run() {
         "readPlayerName",
         []([[maybe_unused]] const std::vector<html_argument> &params)
             -> CComVariant {
-          const std::optional<std::string> stored_name =
-              utils::properties::load("playerName");
-          std::string name;
-          if (stored_name)
-            name = sanitize_player_name(*stored_name);
-          if (name.empty())
-            name = sanitize_player_name(utils::nt::get_user_name());
-          if (name.empty())
-            name = "Unknown Soldier";
-          return CComVariant(name.c_str());
+          return CComVariant(name::get_chosen_name().value_or("").c_str());
         });
 
     window.get_html_frame()->register_callback(
         "savePlayerName",
         [](const std::vector<html_argument> &params) -> CComVariant {
           if (!params.empty() && params[0].is_string()) {
-            std::string name = sanitize_player_name(params[0].get_string());
-            utils::string::trim(name);
-            if (!name.empty()) {
-              if (name.size() > 16)
-                name.resize(16);
-              utils::properties::store("playerName", name);
-            }
+            name::choose_typed_name(params[0].get_string());
           }
           return CComVariant("");
         });
@@ -2960,20 +2936,9 @@ bool run() {
     window.get_html_frame()->register_callback(
         "launchGame",
         [&](const std::vector<html_argument> &params) -> CComVariant {
-          std::string new_name{};
-          if (!params.empty() && params[0].is_string()) {
-            new_name = sanitize_player_name(params[0].get_string());
-            utils::string::trim(new_name);
-          }
-
-          if (new_name.empty()) {
-            new_name = sanitize_player_name(utils::nt::get_user_name());
-            if (new_name.empty())
-              new_name = "Unknown Soldier";
-          }
-          if (new_name.size() > 16)
-            new_name.resize(16);
-          utils::properties::store("playerName", new_name);
+          // Without one, the game asks for a name in its own menus
+          if (!params.empty() && params[0].is_string())
+            name::choose_typed_name(params[0].get_string());
 
           std::string option_list{};
           if (params.size() >= 2 && params[1].is_string()) {
@@ -2998,24 +2963,9 @@ bool run() {
     window.get_html_frame()->register_callback(
         "runGame",
         [&](const std::vector<html_argument> &params) -> CComVariant {
-          std::string new_name{};
-          if (!params.empty() && params[0].is_string()) {
-            new_name = sanitize_player_name(params[0].get_string());
-            utils::string::trim(new_name);
-          }
-
-          if (new_name.empty()) {
-            new_name = sanitize_player_name(utils::nt::get_user_name());
-            if (new_name.empty()) {
-              new_name = "Unknown Soldier";
-            }
-          }
-
-          if (new_name.size() > 16) {
-            new_name.resize(16);
-          }
-
-          utils::properties::store("playerName", new_name);
+          // Without one, the game asks for a name in its own menus
+          if (!params.empty() && params[0].is_string())
+            name::choose_typed_name(params[0].get_string());
 
           std::string option_list{};
           if (params.size() >= 2 && params[1].is_string()) {
