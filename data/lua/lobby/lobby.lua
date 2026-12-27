@@ -1522,6 +1522,14 @@ LobbyVM.StartPartyLobby = function()
   )
 end
 
+-- One menu closer to the main menu. That closes our lobbies and resets what
+-- belongs to the game mode, just like when the player goes back.
+LobbyVM.LeaveMode = function()
+  if Lobby.ProcessQueue.IsQueueEmpty() then
+    LobbyVM.GoBack({})
+  end
+end
+
 LobbyVM.SetMaxLocalPlayers = function(params)
   Dvar.lobby_maxLocalPlayers:set(math.min(params.maxLocalClients, Engine.GetMaxLocalControllers()))
 end

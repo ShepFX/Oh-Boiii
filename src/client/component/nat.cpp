@@ -1028,14 +1028,17 @@ bool has_party_members() {
                                   game::lobby::LobbyClientType::REMOTE) > 0;
 }
 
-void send_party_to_server(const game::net::netadr_t &server) {
+bool has_followers() {
   // In the Zombies menus friends join our game lobby instead of our party
-  const bool game_lobby_members =
-      lobby_host_info(game::lobby::LobbyType::GAME) &&
-      game::lobby::LobbyHost_GetClientCount(
-          game::lobby::LobbyType::GAME, game::lobby::LobbyClientType::REMOTE) >
-          0;
-  if (!has_party_members() && !game_lobby_members)
+  return has_party_members() ||
+         (lobby_host_info(game::lobby::LobbyType::GAME) &&
+          game::lobby::LobbyHost_GetClientCount(
+              game::lobby::LobbyType::GAME,
+              game::lobby::LobbyClientType::REMOTE) > 0);
+}
+
+void send_party_to_server(const game::net::netadr_t &server) {
+  if (!has_followers())
     return;
   std::vector<game::net::netadr_t> members;
   {
