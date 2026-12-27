@@ -401,6 +401,23 @@ utils::concurrency::container<server_list> &get_favorite_servers() {
   return favorite_servers;
 }
 
+std::vector<game::net::netadr_t> get_lan_servers() {
+  std::string data;
+  utils::io::read_file(LAN_SERVER_PATH, &data);
+  std::vector<game::net::netadr_t> servers;
+  for (const std::string &line : utils::string::split(data, '\n')) {
+    const std::string host = normalize_lan_input(line);
+    if (host.empty()) {
+      continue;
+    }
+    const game::net::netadr_t addr = network::address_from_string(host);
+    if (addr.type != game::net::netadrtype_t::BAD) {
+      servers.push_back(addr);
+    }
+  }
+  return servers;
+}
+
 void add_recent_server(game::net::netadr_t addr) {
   recent_servers.access([&addr](std::vector<game::net::netadr_t> &servers) {
     for (std::vector<game::net::netadr_t>::iterator it = servers.begin();

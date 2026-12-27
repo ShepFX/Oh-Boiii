@@ -15,6 +15,9 @@ void remove_favorite_server(game::net::netadr_t addr);
 using server_list = std::unordered_set<game::net::netadr_t>;
 utils::concurrency::container<server_list> &get_favorite_servers();
 
+// Those added with lan_add
+std::vector<game::net::netadr_t> get_lan_servers();
+
 void add_recent_server(game::net::netadr_t addr);
 void remove_recent_server(game::net::netadr_t addr);
 using recent_list = std::vector<game::net::netadr_t>;

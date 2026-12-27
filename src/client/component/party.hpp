@@ -18,6 +18,9 @@ void connect(const game::net::netadr_t &target);
 void query_server(const game::net::netadr_t &host, query_callback callback,
                   bool during_match = false);
 
+// Asks every PC on the local network. Calls back for each server that answers.
+void find_lan_servers(query_callback callback);
+
 game::net::netadr_t get_connected_server(
     game::LocalClientNum_t localClientNum = game::LOCAL_CLIENT_0);
 

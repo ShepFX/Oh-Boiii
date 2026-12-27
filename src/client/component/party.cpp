@@ -79,8 +79,12 @@ std::optional<float> parse_scale(const std::string &value) {
 
 bool direct_connect = false;
 
+// A single lost packet shouldn't make a server look offline
+constexpr int32_t MAX_QUERY_ATTEMPTS = 2;
+
 struct server_query {
   bool sent{false};
+  int32_t attempts{};
   bool during_match{false};
   game::net::netadr_t host{};
   std::string challenge;
@@ -759,8 +763,20 @@ void connect_stub(const char *address) {
   }
 }
 
+struct lan_search {
+  std::string challenge;
+  std::chrono::high_resolution_clock::time_point started;
+  query_callback callback;
+};
+
+utils::concurrency::container<lan_search> &get_lan_search() {
+  static utils::concurrency::container<lan_search> search;
+  return search;
+}
+
 void send_server_query(server_query &query) {
   query.sent = true;
+  ++query.attempts;
   query.query_time = std::chrono::high_resolution_clock::now();
   query.challenge = utils::cryptography::random::get_challenge();
 
@@ -796,6 +812,14 @@ void handle_info_response(const game::net::netadr_t &target,
         std::chrono::duration_cast<std::chrono::milliseconds>(ping).count();
 
     query.callback(true, query.host, info, static_cast<uint32_t>(ping_ms));
+    return;
+  }
+
+  const lan_search search = get_lan_search().copy();
+  if (search.callback && search.challenge == info.get("challenge")) {
+    const auto ping = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::high_resolution_clock::now() - search.started);
+    search.callback(true, target, info, static_cast<uint32_t>(ping.count()));
   }
 }
 
@@ -830,6 +854,12 @@ void cleanup_queried_servers() {
         continue;
       }
 
+      if (i->attempts < MAX_QUERY_ATTEMPTS) {
+        i->sent = false;
+        ++i;
+        continue;
+      }
+
       removed_queries.emplace_back(std::move(*i));
       i = server_queries.erase(i);
     }
@@ -855,6 +885,21 @@ void query_server(const game::net::netadr_t &host, query_callback callback,
   get_server_queries().access([&](std::vector<server_query> &server_queries) {
     server_queries.emplace_back(std::move(query));
   });
+}
+
+void find_lan_servers(query_callback callback) {
+  // A server whose port is taken moves on to the next ones
+  constexpr uint16_t FIRST_PORT = 27017;
+  constexpr uint16_t PORT_COUNT = 10;
+
+  lan_search search{.challenge = utils::cryptography::random::get_challenge(),
+                    .started = std::chrono::high_resolution_clock::now(),
+                    .callback = std::move(callback)};
+  get_lan_search().access([&](lan_search &current) { current = search; });
+  for (uint16_t i = 0; i < PORT_COUNT; ++i) {
+    network::send(network::address_from_ip(INADDR_BROADCAST, FIRST_PORT + i),
+                  "getInfo", search.challenge);
+  }
 }
 
 game::net::netadr_t
@@ -955,6 +1000,7 @@ struct component final : client_component {
 
   void pre_destroy() override {
     get_server_queries().access([](std::vector<server_query> &s) { s = {}; });
+    get_lan_search().access([](lan_search &s) { s = {}; });
   }
 };
 } // namespace party

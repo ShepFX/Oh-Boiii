@@ -36,6 +36,7 @@ std::atomic<matchmaking_server_list_response *> history_response{};
 std::atomic<matchmaking_server_list_response *> friends_response{};
 std::atomic<bool> internet_refreshing{false};
 std::atomic<bool> friends_refreshing{false};
+::utils::concurrency::container<friend_servers_callback> friends_callback{};
 
 struct friend_scan_result {
   game::net::netadr_t address{};
@@ -195,6 +196,7 @@ void finish_friend_scan(const uint64_t generation) {
   }
 
   const auto entries = ::friends::get_friend_server_addresses();
+  std::vector<friend_server> found;
   ::friends::clear_browser_routes();
   friends_servers.access([&](servers &output) {
     output.clear();
@@ -225,6 +227,10 @@ void finish_friend_scan(const uint64_t generation) {
       row.handled = true;
       const auto route = network::address_to_string(row.address);
       ::friends::remember_browser_route(entry.steam_id, route);
+      found.push_back({.address = route,
+                       .name = entry.player_name,
+                       .status = row.server_item.m_szGameDescription,
+                       .joinable = live != discovered.end()});
       output.push_back(row);
     }
   });
@@ -232,6 +238,12 @@ void finish_friend_scan(const uint64_t generation) {
   const auto response = friends_response.load();
   friends_refreshing = false;
   ::friends::notify_presence_changed();
+  if (const auto callback = friends_callback.access<friend_servers_callback>(
+          [](friend_servers_callback &current) {
+            return std::exchange(current, {});
+          })) {
+    callback(found);
+  }
   if (!response)
     return;
   for (int i = 0; i < static_cast<int>(entries.size()); ++i)
@@ -676,22 +688,9 @@ int matchmaking_servers::ServerRules(unsigned int unIP, unsigned short usPort,
 
 void matchmaking_servers::CancelServerQuery(int hServerQuery) {}
 
-bool is_server_list_refreshing() { return internet_refreshing; }
-
-int get_raw_internet_server_count() {
-  return internet_servers.access<int>(
-      [](const servers &s) { return static_cast<int>(s.size()); });
-}
-
-gameserveritem_t *get_raw_internet_server_item(const int index) {
-  thread_local gameserveritem_t item{};
-  return internet_servers.access<gameserveritem_t *>(
-      [index](const servers &s) -> gameserveritem_t * {
-        if (index < 0 || static_cast<size_t>(index) >= s.size()) {
-          return nullptr;
-        }
-        item = s[index].server_item;
-        return &item;
-      });
+void request_friend_servers(friend_servers_callback callback) {
+  friends_callback.access(
+      [&](friend_servers_callback &current) { current = std::move(callback); });
+  matchmaking_servers{}.RequestFriendsServerList(0, nullptr, 0, nullptr);
 }
 } // namespace steam
