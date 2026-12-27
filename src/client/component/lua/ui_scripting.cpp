@@ -858,6 +858,16 @@ if LUI.createMenu.Loading and CoD.Loading and not __boiiiLoadingWrapped then
       mode = 2
     end
     CoD.Loading.FadeInTime = mode == 1 and 1 or fadeInTime
+    Engine.PrintInfo(
+      Enum.consoleLabel.LABEL_DEFAULT,
+      string.format(
+        "[ Loading ] map %s, menu map %s, screen %s, intro movie %s\n",
+        tostring(Engine.GetCurrentMap()),
+        tostring(Engine.DvarString(nil, "ui_mapname")),
+        tostring(mode),
+        tostring(CoD.GetMapValue(Engine.GetCurrentMap(), "introMovie"))
+      )
+    )
     if mode ~= 1 and mode ~= 2 or mode == 2 and not CoD.GetMapValue(Engine.GetCurrentMap(), "introMovie") then
       return createLoading(controller)
     end
