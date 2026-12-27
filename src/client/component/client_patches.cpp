@@ -1,9 +1,13 @@
 #include <std_include.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <loader/component_loader.hpp>
+#include <optional>
+#include <string_view>
 
+#include "client_patches.hpp"
 #include "command.hpp"
 #include "party.hpp"
 #include "scheduler.hpp"
@@ -46,23 +50,117 @@ CG_GetLocalClientViewParams_Stub(game::LocalClientNum_t localClientNum,
       cg_splitscreen_letterbox.get_bool());
 }
 
-void stop_intro_if_needed() {
-  if (game::com::Com_SessionMode_GetMode() == game::eModes::ZOMBIES ||
-      game::com::Com_SessionMode_GetMode() == game::eModes::CAMPAIGN) {
-    scheduler::once(
-        [] {
-          scheduler::schedule(
-              [] {
-                if (game::sys::Sys_IsDatabaseReady()) {
-                  game::cinematic::Cinematic_StopPlayback(0, true);
-                  return scheduler::COND_END;
-                }
-                return scheduler::COND_CONTINUE;
-              },
-              scheduler::pipeline::main);
-        },
-        scheduler::pipeline::main, 15s);
+// Zombies and Campaign maps play a video while they load, and the game doesn't
+// start the match before it ends. So it has to stop once the files are loaded.
+// They can look loaded for a moment early on, before the map's own files start
+constexpr std::chrono::seconds MIN_INTRO_TIME = 15s;
+std::optional<std::chrono::steady_clock::time_point> intro_started;
+
+// Starting over with each map keeps an earlier one from stopping its video
+void watch_intro() {
+  const game::eModes mode = game::com::Com_SessionMode_GetMode();
+  const bool has_intro =
+      mode == game::eModes::ZOMBIES || mode == game::eModes::CAMPAIGN;
+  scheduler::once(
+      [has_intro] {
+        intro_started.reset();
+        if (has_intro) {
+          intro_started = std::chrono::steady_clock::now();
+        }
+      },
+      scheduler::pipeline::main);
+}
+
+void stop_intro() {
+  intro_started.reset();
+  printf("[ Connect ] Stopping the map's video\n");
+  game::cinematic::Cinematic_StopPlayback(0, true);
+}
+
+void stop_intro_when_loaded() {
+  if (intro_started &&
+      std::chrono::steady_clock::now() - *intro_started > MIN_INTRO_TIME &&
+      game::sys::Sys_IsDatabaseReady()) {
+    stop_intro();
   }
+}
+
+struct loading_stage {
+  game::connstate_t state{};
+  bool files_loading{};
+  bool textures_loaded{};
+  bool waiting_for_video{};
+
+  bool operator==(const loading_stage &) const = default;
+};
+
+loading_stage get_loading_stage() {
+  loading_stage stage{.state =
+                          game::cg::clientUIActives->actives[0].connectionState,
+                      .files_loading = !game::sys::Sys_IsDatabaseReady()};
+  if (*game::cl::clientConnections) {
+    const game::cl::clientConnection_t *connection =
+        game::cl::CL_GetLocalClientConnection(game::LOCAL_CLIENT_0);
+    stage.textures_loaded = connection->areTexturesLoaded;
+    stage.waiting_for_video = connection->waitForMovie;
+  }
+  return stage;
+}
+
+// Shows where the time goes when a join is slow. It only runs from the start of
+// a map load until the match is active, so it can't affect the game's startup
+struct loading_log {
+  bool running{};
+  bool left_last_match{};
+  loading_stage last_stage;
+  std::chrono::steady_clock::time_point last_change;
+};
+
+loading_log current_loading_log;
+
+bool log_loading_stage() {
+  loading_log &log = current_loading_log;
+  const loading_stage stage = get_loading_stage();
+  // A map change starts while the last match is still active
+  if (stage.state != game::connstate_t::ACTIVE) {
+    log.left_last_match = true;
+  }
+
+  if (stage != log.last_stage) {
+    const std::chrono::steady_clock::time_point now =
+        std::chrono::steady_clock::now();
+    printf("[ Connect ] Stage %s, files %s, textures %s, waiting for video %s, "
+           "%lld ms after the last change\n",
+           game::serialize(stage.state),
+           stage.files_loading ? "loading" : "ready",
+           stage.textures_loaded ? "ready" : "loading",
+           stage.waiting_for_video ? "yes" : "no",
+           static_cast<long long>(
+               std::chrono::duration_cast<std::chrono::milliseconds>(
+                   now - log.last_change)
+                   .count()));
+    log.last_stage = stage;
+    log.last_change = now;
+  }
+
+  if (log.left_last_match && stage.state == game::connstate_t::ACTIVE) {
+    log.running = false;
+    return scheduler::COND_END;
+  }
+  return scheduler::COND_CONTINUE;
+}
+
+void start_loading_log() {
+  scheduler::once(
+      [] {
+        const bool was_running = current_loading_log.running;
+        current_loading_log = {.running = true,
+                               .last_change = std::chrono::steady_clock::now()};
+        if (!was_running) {
+          scheduler::schedule(log_loading_stage, scheduler::pipeline::main);
+        }
+      },
+      scheduler::pipeline::main);
 }
 
 // Playlist matches throw away gametype settings that change mid-match, but a
@@ -76,7 +174,11 @@ bool is_playlist_game_mode_stub() {
 void preload_map_stub(game::LocalClientNum_t local_client_num,
                       const char *mapname, const char *gametype) {
   game::com::gts::Com_GametypeSettings_SetGametype(gametype, true);
-  stop_intro_if_needed();
+  watch_intro();
+  // The menus run on a map of their own
+  if (mapname && std::string_view(mapname) != "core_frontend") {
+    start_loading_log();
+  }
   preload_map_hook.invoke(local_client_num, mapname, gametype);
 }
 
@@ -541,6 +643,27 @@ inline void disable_dw_userfile_writes() {
 
 } // namespace
 
+bool leave_loading() {
+  // By these stages the map's own files have been loaded. Leaving while files
+  // are still loading isn't safe
+  const game::connstate_t state =
+      game::cg::clientUIActives->actives[0].connectionState;
+  if ((state != game::connstate_t::LOADING &&
+       state != game::connstate_t::PRIMED) ||
+      !game::sys::Sys_IsDatabaseReady()) {
+    return false;
+  }
+  scheduler::once(
+      [] {
+        if (intro_started) {
+          stop_intro();
+        }
+        game::cbuf::Cbuf_AddText(game::LOCAL_CLIENT_0, "disconnect\n");
+      },
+      scheduler::pipeline::main);
+  return true;
+}
+
 class component final : public client_component {
   DEFINE_COMPONENT_NAME("client_patches");
 
@@ -573,6 +696,7 @@ public:
     utils::hook::nop(game::select(0x1422BBB28, 0x0), 6);
 
     preload_map_hook.create(game::cl::CL_PreloadMap, preload_map_stub);
+    scheduler::loop(stop_intro_when_loaded, scheduler::pipeline::main);
     utils::hook::call(game::com::gts::_Com_GametypeSettings_Read.offset(0x159),
                       is_playlist_game_mode_stub);
     utils::hook::call(game::com::gts::_Com_GametypeSettings_Read2.offset(0x17B),

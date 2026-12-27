@@ -1,4 +1,5 @@
--- Adds a Cancel button to the loading screen.
+-- Adds a Cancel button to the loading screen, and shows the map's picture when its
+-- intro video ends before the match is ready.
 --
 -- The loading menu already exists when UI scripts run, so the button is added to
 -- it directly. UI scripts run twice per match: once while loading, and again
@@ -19,6 +20,8 @@ local TEXT_LEFT = 12
 local TEXT_RIGHT = 284
 
 local FOCUS_TWEEN_MS = 50
+
+local POLL_MS = 100
 
 local MAX_SCANNED_ELEMENTS = 200
 local MAX_SCAN_DEPTH = 2
@@ -285,6 +288,15 @@ local function addCancelButton(menu, controller)
   menu:addElement(button)
   menu.cancelButton = button
 
+  -- The game waits for the map's video before it starts the match, so don't wait
+  -- for the match once everything is loaded
+  menu:addElement(LUI.UITimer.newElementTimer(POLL_MS, false, function()
+    if __boiiiLoadingCancelPending ~= nil and game.leaveloading() then
+      __boiiiLoadingCancelPending = nil
+      setUiActive(controller, false)
+    end
+  end))
+
   LUI.OverrideFunction_CallOriginalSecond(menu, "close", function(element)
     element.cancelButton:close()
     setUiActive(controller, false)
@@ -297,6 +309,37 @@ local function addCancelButton(menu, controller)
   if ShowMouseCursor then
     pcall(ShowMouseCursor, menu, menu, controller, menu)
   end
+end
+
+-- The menu shows either the video or the picture, so nothing is left once the
+-- video ends. The picture must never cover a match that has started
+local function addPictureAfterVideo(menu)
+  local image = CoD.GetMapValue(Engine.GetCurrentMap(), "loadingImage")
+  if not image or image == "" then
+    return
+  end
+
+  local videoSeen = false
+  local picture = nil
+  menu.afterVideoTimer = LUI.UITimer.newElementTimer(POLL_MS, false, function()
+    if game.ismatchactive() then
+      videoSeen = false
+      if picture then
+        picture:close()
+        picture = nil
+      end
+    elseif Engine.IsCinematicPlaying() then
+      videoSeen = true
+    elseif videoSeen and not picture then
+      picture = LUI.UIImage.new()
+      picture:setLeftRight(false, false, -640, 640)
+      picture:setTopBottom(false, false, -360, 360)
+      picture:setPriority(900) -- below the Cancel button
+      picture:setImage(RegisterImage(image))
+      menu:addElement(picture)
+    end
+  end)
+  menu:addElement(menu.afterVideoTimer)
 end
 
 local function findLoadingMenus(element, depth, found, count)
@@ -333,6 +376,10 @@ local function update()
         if not ok then
           menu.cancelButtonFailed = true
         end
+      end
+
+      if not menu.afterVideoTimer then
+        pcall(addPictureAfterVideo, menu)
       end
     end
 
