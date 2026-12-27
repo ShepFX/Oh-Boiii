@@ -25,11 +25,8 @@ public:
     while (true) {
       const int res =
           vsnprintf_s(entry->buffer, entry->size, _TRUNCATE, format, ap);
-      if (res > 0) {
+      if (res >= 0) {
         break; // Success
-      }
-      if (res == 0) {
-        return nullptr; // Error
       }
 
       entry->double_size();

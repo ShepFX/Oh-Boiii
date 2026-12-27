@@ -202,7 +202,9 @@ void SV_AddServerCommand_MinimizeLuiNotifyPackets(game::sv::client_s *client,
     `luinotify` reliable commands have format "D %d %d %d %d", or "D %d %d %d".
     Note that the prefix "D " is its unique command type identifier.
   */
-  if (utils::string::starts_with(cmd_str, LUI_NOTIFY_RELIABLE_CMD_PREFIX)) {
+  const bool is_lui_notify =
+      utils::string::starts_with(cmd_str, LUI_NOTIFY_RELIABLE_CMD_PREFIX);
+  if (is_lui_notify) {
     {
       std::scoped_lock client_luinotify_cmd_last_sequence_time_lock(
           client_luinotify_cmd_last_sequence_time_mutex);
@@ -229,7 +231,7 @@ void SV_AddServerCommand_MinimizeLuiNotifyPackets(game::sv::client_s *client,
     }
   }
 
-  {
+  if (is_lui_notify) {
     std::scoped_lock client_luinotify_cmd_last_sequence_time_lock(
         client_luinotify_cmd_last_sequence_time_mutex);
     client_luinotify_cmd_last_sequence_time[cmd_str][xuid] =

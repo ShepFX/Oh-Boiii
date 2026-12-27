@@ -14,7 +14,9 @@ using query_callback =
 // Connect directly without passing through the console/browser route hook.
 void connect(const game::net::netadr_t &target);
 
-void query_server(const game::net::netadr_t &host, query_callback callback);
+// A query waits for the menus unless it is meant to run during a match
+void query_server(const game::net::netadr_t &host, query_callback callback,
+                  bool during_match = false);
 
 game::net::netadr_t get_connected_server(
     game::LocalClientNum_t localClientNum = game::LOCAL_CLIENT_0);

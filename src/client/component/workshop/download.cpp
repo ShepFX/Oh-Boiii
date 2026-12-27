@@ -323,8 +323,9 @@ void worker() {
     entry next{};
     {
       std::unique_lock lock(mutex);
-      cv.wait_for(lock, 1s, [] { return !pending.empty(); });
-      if (pending.empty() || is_any_download_active())
+      if (!cv.wait_for(lock, 1s, [] {
+            return !pending.empty() && !is_any_download_active();
+          }))
         continue;
       next = pending.front();
       pending.pop_front();

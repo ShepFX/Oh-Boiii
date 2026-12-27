@@ -1,10 +1,10 @@
 #include "properties.hpp"
 
+#include "json.hpp"
+
 #include "rapidjson/encodedstream.h"
 #include "rapidjson/filereadstream.h"
 #include "rapidjson/filewritestream.h"
-#include <rapidjson/document.h>
-#include <rapidjson/prettywriter.h>
 
 #include "io.hpp"
 

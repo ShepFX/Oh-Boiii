@@ -162,7 +162,7 @@ struct component final : client_component {
                                        game::dvarFlags_e::ARCHIVE,
                                        "FPS counter size: 0-2");
     fps_color = game::register_dvar_int("boiii_fpsColor", 0, 0,
-                                        +DvarDrawColor::AUTOMATIC,
+                                        +DvarDrawColor::CYAN,
                                         game::dvarFlags_e::ARCHIVE, COLOR_HELP);
     draw_ping = game::register_dvar_bool("boiii_drawPing", false,
                                          game::dvarFlags_e::ARCHIVE,
@@ -171,7 +171,7 @@ struct component final : client_component {
         game::register_dvar_int("boiii_pingSize", 0, 0, 2,
                                 game::dvarFlags_e::ARCHIVE, "Ping size: 0-2");
     ping_color = game::register_dvar_int(
-        "boiii_pingColor", 0, 0, +DvarDrawColor::AUTOMATIC,
+        "boiii_pingColor", 0, 0, +DvarDrawColor::CYAN,
         game::dvarFlags_e::ARCHIVE, COLOR_HELP);
 
     utils::hook::call(game::cl::CL_UpdateScreen_DrawFpsCall.get(),

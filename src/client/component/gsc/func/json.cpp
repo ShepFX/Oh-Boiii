@@ -38,7 +38,7 @@ void gscr_jsonvalid(scriptInstance_t inst) {
   }
   rapidjson::Document doc;
   doc.Parse(json_str);
-  push(inst, doc.HasParseError());
+  push(inst, !doc.HasParseError());
 }
 
 // jsonparse(json_string, key), returns value as string

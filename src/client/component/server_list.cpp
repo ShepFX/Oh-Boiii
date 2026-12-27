@@ -173,12 +173,17 @@ void read_favorite_servers() {
 
           std::string data;
           if (utils::io::read_file(FAVOURITE_SERVERS_PATH, &data)) {
-            const std::vector<std::string_view> srv =
-                utils::string::split(std::string_view(data), '\n');
-            for (const std::string_view &server_address : srv) {
-              game::net::netadr_t server =
+            const std::vector<std::string> srv =
+                utils::string::split(data, '\n');
+            for (const std::string &server_address : srv) {
+              if (server_address.empty()) {
+                continue;
+              }
+              const game::net::netadr_t server =
                   network::address_from_string(server_address);
-              servers.insert(server);
+              if (server.type != game::net::netadrtype_t::BAD) {
+                servers.insert(server);
+              }
             }
           }
         });
