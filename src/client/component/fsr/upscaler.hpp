@@ -34,6 +34,10 @@ public:
                UINT screen_height, const settings &options,
                const draw_function &game_draw);
 
+  // Whether the bound inputs and target look like that draw, whatever its state
+  static bool stretches_picture(ID3D11DeviceContext *context, UINT screen_width,
+                                UINT screen_height, const settings &options);
+
   // Called with every pixel shader the game makes, since Direct3D can't be
   // asked later what a shader reads
   static void remember_shader(ID3D11PixelShader *shader, const void *bytecode,
@@ -60,6 +64,9 @@ private:
     bool operator==(const sizes &) const = default;
   };
 
+  static std::optional<D3D11_TEXTURE2D_DESC>
+  find_picture(ID3D11DeviceContext *context, UINT screen_width,
+               UINT screen_height, const settings &options);
   static std::optional<formats> pick_formats(DXGI_FORMAT target);
 
   bool create_shared(ID3D11Device *device);

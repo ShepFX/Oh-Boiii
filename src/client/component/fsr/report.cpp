@@ -9,13 +9,14 @@
 namespace fsr::report {
 namespace {
 constexpr uint32_t FRAMES_TO_WAIT = 600;
-constexpr size_t MAX_LINES = 600;
+constexpr size_t MAX_LINES = 1500;
 // Fullscreen shaders get at most a position and a texture coordinate
 constexpr uint32_t MAX_SHADER_INPUTS = 2;
 
 std::atomic_bool recording{false};
 std::mutex mutex;
 std::vector<std::string> lines;
+std::map<std::string, uint32_t> counts;
 std::unordered_map<ID3D11PixelShader *, std::vector<uint8_t>> shaders;
 std::unordered_set<ID3D11PixelShader *> used_shaders;
 
@@ -74,6 +75,9 @@ void save(const std::string &name, const UINT screen_width,
         game::r_sceneresolutionmultiplier->get_int(),
         static_cast<int>(game::r_sceneresolutionmultiplier->type()));
   }
+  for (const auto &[call, number] : counts) {
+    text += std::format("{} x {}\n", number, call);
+  }
   for (const std::string &line : lines) {
     text += "\n" + line + "\n";
   }
@@ -88,12 +92,20 @@ void save(const std::string &name, const UINT screen_width,
     }
   }
   lines.clear();
+  counts.clear();
   used_shaders.clear();
   printf("[FSR] Wrote a report to %s\n", folder.string().c_str());
 }
 } // namespace
 
 bool active() { return recording; }
+
+void count(const char *call) {
+  if (recording) {
+    const std::lock_guard lock(mutex);
+    ++counts[call];
+  }
+}
 
 void remember_shader(ID3D11PixelShader *shader, const void *bytecode,
                      const size_t size) {
@@ -152,6 +164,17 @@ void add_draw(ID3D11DeviceContext *context, const std::string_view call,
 void add_dispatch(ID3D11DeviceContext *context, const UINT x, const UINT y,
                   const UINT z) {
   std::string line = std::format("Dispatch {} {} {}", x, y, z);
+  std::array<ID3D11ShaderResourceView *, 8> inputs{};
+  context->CSGetShaderResources(0, 8, inputs.data());
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    if (inputs[i]) {
+      D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+      inputs[i]->GetDesc(&desc);
+      line +=
+          std::format("\n  in{}  {}", i, describe_view(inputs[i], desc.Format));
+      inputs[i]->Release();
+    }
+  }
   std::array<ID3D11UnorderedAccessView *, 4> outputs{};
   context->CSGetUnorderedAccessViews(0, 4, outputs.data());
   for (ID3D11UnorderedAccessView *output : outputs) {

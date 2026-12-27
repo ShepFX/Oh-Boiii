@@ -20,7 +20,13 @@ constexpr float SHARPNESS_STOPS[] = {2.0f, 1.0f, 0.2f};
 constexpr UINT MAX_FULLSCREEN_VERTICES = 6;
 constexpr uint32_t FRAMES_BEFORE_WARNING = 600;
 
-enum context_function : size_t { DRAW_INDEXED = 12, DRAW = 13, DISPATCH = 41 };
+enum context_function : size_t {
+  DRAW_INDEXED = 12,
+  DRAW = 13,
+  DRAW_INDEXED_INSTANCED = 20,
+  DRAW_INSTANCED = 21,
+  DISPATCH = 41
+};
 constexpr size_t DEVICE_CREATE_PIXEL_SHADER = 15;
 constexpr size_t DEVICE_CREATE_DEFERRED_CONTEXT = 27;
 
@@ -47,6 +53,8 @@ using dispatch_t = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT,
 struct context_hooks {
   utils::hook::detour draw;
   utils::hook::detour draw_indexed;
+  utils::hook::detour draw_instanced;
+  utils::hook::detour draw_indexed_instanced;
   utils::hook::detour dispatch;
 };
 context_hooks immediate_hooks;
@@ -60,6 +68,14 @@ int32_t current_mode() {
   }
   return std::clamp(mode.get_int(), 0,
                     static_cast<int32_t>(std::size(RENDER_PERCENT)) - 1);
+}
+
+// FSR has nothing to do until the game draws at the size that goes with the
+// mode, which the graphics settings menu sets along with it
+bool resolution_matches() {
+  return *game::r_sceneresolutionmultiplier &&
+         game::r_sceneresolutionmultiplier->get_int() ==
+             static_cast<int32_t>(RENDER_PERCENT[current_mode()]);
 }
 
 settings current_settings() {
@@ -93,8 +109,17 @@ const char *name_of(const outcome result) {
 template <typename Draw>
 bool handle_draw(ID3D11DeviceContext *context, const char *call,
                  const UINT vertices, const Draw &game_draw) {
-  if (inside_filters || vertices > MAX_FULLSCREEN_VERTICES ||
-      current_mode() == 0) {
+  if (inside_filters || current_mode() == 0) {
+    return false;
+  }
+  report::count(call);
+  if (vertices > MAX_FULLSCREEN_VERTICES) {
+    if (report::active() &&
+        upscaler::stretches_picture(context, screen_width, screen_height,
+                                    current_settings())) {
+      report::add_draw(context, call, vertices,
+                       "left alone, too many vertices");
+    }
     return false;
   }
 
@@ -139,6 +164,36 @@ void STDMETHODCALLTYPE draw_indexed_stub(ID3D11DeviceContext *context,
   }
 }
 
+// The game draws nearly everything with the instanced calls, even one quad
+template <context_hooks &Hooks>
+void STDMETHODCALLTYPE draw_instanced_stub(ID3D11DeviceContext *context,
+                                           const UINT vertices,
+                                           const UINT instances,
+                                           const UINT start,
+                                           const UINT start_instance) {
+  const auto draw = [&] {
+    Hooks.draw_instanced.invoke<void>(context, vertices, instances, start,
+                                      start_instance);
+  };
+  if (!handle_draw(context, "DrawInstanced", vertices * instances, draw)) {
+    draw();
+  }
+}
+
+template <context_hooks &Hooks>
+void STDMETHODCALLTYPE draw_indexed_instanced_stub(
+    ID3D11DeviceContext *context, const UINT indices, const UINT instances,
+    const UINT start, const INT base, const UINT start_instance) {
+  const auto draw = [&] {
+    Hooks.draw_indexed_instanced.invoke<void>(context, indices, instances,
+                                              start, base, start_instance);
+  };
+  if (!handle_draw(context, "DrawIndexedInstanced", indices * instances,
+                   draw)) {
+    draw();
+  }
+}
+
 template <context_hooks &Hooks>
 void STDMETHODCALLTYPE dispatch_stub(ID3D11DeviceContext *context, const UINT x,
                                      const UINT y, const UINT z) {
@@ -153,6 +208,10 @@ void hook_context(ID3D11DeviceContext *context) {
   void **vtable = *reinterpret_cast<void ***>(context);
   Hooks.draw.create(vtable[DRAW], draw_stub<Hooks>);
   Hooks.draw_indexed.create(vtable[DRAW_INDEXED], draw_indexed_stub<Hooks>);
+  Hooks.draw_instanced.create(vtable[DRAW_INSTANCED],
+                              draw_instanced_stub<Hooks>);
+  Hooks.draw_indexed_instanced.create(vtable[DRAW_INDEXED_INSTANCED],
+                                      draw_indexed_instanced_stub<Hooks>);
   Hooks.dispatch.create(vtable[DISPATCH], dispatch_stub<Hooks>);
 }
 
@@ -204,6 +263,7 @@ void print_status() {
   static uint32_t missed_frames = 0;
   static int32_t last_mode = 0;
   static bool last_working = false;
+  static bool told_mismatch = false;
 
   const int32_t now = current_mode();
   if (now != last_mode) {
@@ -211,10 +271,23 @@ void print_status() {
     last_working = false;
     missed_frames = 0;
     given_up = false;
+    told_mismatch = false;
   }
   if (now == 0) {
     return;
   }
+  if (!resolution_matches()) {
+    last_working = false;
+    missed_frames = 0;
+    if (!told_mismatch) {
+      told_mismatch = true;
+      printf("[FSR] Not running: this level needs Render Resolution at %.0f%%. "
+             "Pick FSR Upscaling in the graphics settings, which sets both.\n",
+             RENDER_PERCENT[now]);
+    }
+    return;
+  }
+  told_mismatch = false;
 
   if (done_this_frame) {
     missed_frames = 0;
@@ -260,7 +333,8 @@ void end_frame(IDXGISwapChain *swap_chain) {
     screen_height = desc.BufferDesc.Height;
   }
   print_status();
-  report::end_frame(current_mode() != 0, screen_width, screen_height);
+  report::end_frame(current_mode() != 0 && resolution_matches(), screen_width,
+                    screen_height);
   done_this_frame = false;
 }
 

@@ -423,39 +423,57 @@ void upscaler::run_filters(ID3D11DeviceContext *context,
   context->PSSetShaderResources(0, 2, nothing);
 }
 
-outcome upscaler::draw(ID3D11DeviceContext *context, const UINT screen_width,
-                       const UINT screen_height, const settings &options,
-                       const draw_function &game_draw) {
+// The small picture, if the bound inputs hold it and the target is the screen's
+// size
+std::optional<D3D11_TEXTURE2D_DESC>
+upscaler::find_picture(ID3D11DeviceContext *context, const UINT screen_width,
+                       const UINT screen_height, const settings &options) {
   std::array<ComPtr<ID3D11RenderTargetView>, 2> targets;
   context->OMGetRenderTargets(2, targets[0].GetAddressOf(), nullptr);
   if (!targets[0] || targets[1]) {
-    return outcome::not_a_match;
+    return {};
   }
   const std::optional<D3D11_TEXTURE2D_DESC> target = describe(targets[0].Get());
   if (!target || target->Width != screen_width ||
       target->Height != screen_height || target->SampleDesc.Count != 1) {
-    return outcome::not_a_match;
+    return {};
   }
 
   std::array<ComPtr<ID3D11ShaderResourceView>, INPUT_SLOTS> inputs;
   context->PSGetShaderResources(0, INPUT_SLOTS, inputs[0].GetAddressOf());
-  std::optional<D3D11_TEXTURE2D_DESC> picture;
   for (const auto &input : inputs) {
     const std::optional<D3D11_TEXTURE2D_DESC> desc =
         input ? describe(input.Get()) : std::nullopt;
     if (desc && is_picture_size(*desc, screen_width, screen_height,
                                 options.render_percent)) {
-      picture = desc;
-      break;
+      return desc;
     }
   }
+  return {};
+}
+
+bool upscaler::stretches_picture(ID3D11DeviceContext *context,
+                                 const UINT screen_width,
+                                 const UINT screen_height,
+                                 const settings &options) {
+  return find_picture(context, screen_width, screen_height, options)
+      .has_value();
+}
+
+outcome upscaler::draw(ID3D11DeviceContext *context, const UINT screen_width,
+                       const UINT screen_height, const settings &options,
+                       const draw_function &game_draw) {
+  const std::optional<D3D11_TEXTURE2D_DESC> picture =
+      find_picture(context, screen_width, screen_height, options);
   if (!picture || !covers_target(context, screen_width, screen_height) ||
       blends_or_tests_depth(context)) {
     return outcome::not_a_match;
   }
 
+  ComPtr<ID3D11RenderTargetView> target;
+  context->OMGetRenderTargets(1, &target, nullptr);
   D3D11_RENDER_TARGET_VIEW_DESC target_view{};
-  targets[0]->GetDesc(&target_view);
+  target->GetDesc(&target_view);
   const std::optional<formats> format = pick_formats(target_view.Format);
   if (!format) {
     return outcome::unsupported;

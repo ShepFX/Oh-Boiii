@@ -9,6 +9,8 @@ namespace fsr::report {
 bool active();
 void remember_shader(ID3D11PixelShader *shader, const void *bytecode,
                      size_t size);
+// Counts every draw, so a kind of call that is missed stands out
+void count(const char *call);
 void add_draw(ID3D11DeviceContext *context, std::string_view call,
               UINT vertices, std::string_view result);
 void add_dispatch(ID3D11DeviceContext *context, UINT x, UINT y, UINT z);

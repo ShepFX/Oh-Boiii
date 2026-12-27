@@ -104,6 +104,12 @@ CoD.PCUtil.RevertUnsavedGraphicsOptions = function(...)
 end
 
 DataSources.OptionGraphicsVideo = DataSourceHelpers.ListSetup("PC.OptionGraphicsVideo", function(controller)
+  -- boiii_fsr set without its render resolution does nothing, and would switch FSR
+  -- on by surprise once that resolution is picked
+  if pendingDvars["boiii_fsr"] == nil and Engine.DvarInt(nil, "boiii_fsr") ~= 0 and getFsrMode() == 0 then
+    Engine.SetDvar("boiii_fsr", 0)
+  end
+
   -- The game's menu shows 14 rows and gives a script error when a dropdown opens
   -- in a longer list, so there's no room left here
   local videoSettings = {}
