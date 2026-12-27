@@ -31,11 +31,12 @@ When IW4MAdmin asks for the server's details:
 
 ## What to know
 
-- **Kick and ban messages:** the BOIII Parser doesn't send the reason to the
-  game, so players only see that they were kicked. IW4MAdmin still keeps the
-  reason.
-- **Muting:** the BOIII Parser doesn't have mute commands. Use
-  `muteclient <player number>` and `unmuteclient <player number>` on the server.
+- **Kick reasons and muting:** the BOIII Parser doesn't send a kick or ban
+  reason to the game, and can't mute. The EzzBOIII Parser from
+  [IW4MAdmin pull request 415](https://github.com/RaidMax/IW4M-Admin/pull/415)
+  does both, and Oh-Boiii accepts the commands it sends. Use it in place of
+  `ParserBOIII.cs` in IW4MAdmin's `Plugins` folder, not next to it. Both report
+  the same game version, and IW4MAdmin uses the first one it finds.
 - **Zombies:** chat commands and player tracking don't depend on the game mode,
   but only Multiplayer logs kills and damage, so there are no kill stats.
 
