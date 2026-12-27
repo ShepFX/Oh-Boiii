@@ -381,22 +381,13 @@ private:
   }
 
   void prepare_staging(const std::vector<pending_file> &files) const {
+    remove_old_parts(this->request_.staging);
+
     std::error_code ec;
     std::filesystem::create_directories(this->request_.staging, ec);
     if (!std::filesystem::is_directory(this->request_.staging, ec)) {
       throw failure{"Could not create " + to_utf8(this->request_.staging) +
                     "."};
-    }
-
-    const auto oldest =
-        std::filesystem::file_time_type::clock::now() - MAX_STAGED_AGE;
-    for (const std::filesystem::directory_entry &entry :
-         std::filesystem::directory_iterator(this->request_.staging, ec)) {
-      std::error_code file_ec;
-      if (entry.path().extension() == ".part" &&
-          entry.last_write_time(file_ec) < oldest && !file_ec) {
-        std::filesystem::remove(entry.path(), file_ec);
-      }
     }
 
     uint64_t needed = SPARE_DISK_SPACE;
@@ -648,6 +639,26 @@ private:
   }
 };
 } // namespace
+
+void remove_old_parts(const std::filesystem::path &staging) {
+  const auto oldest =
+      std::filesystem::file_time_type::clock::now() - MAX_STAGED_AGE;
+  std::vector<std::filesystem::path> old;
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(staging, ec), end;
+       !ec && it != end; it.increment(ec)) {
+    std::error_code file_ec;
+    if (it->path().extension() == ".part" &&
+        it->last_write_time(file_ec) < oldest && !file_ec) {
+      old.push_back(it->path());
+    }
+  }
+  for (const std::filesystem::path &path : old) {
+    std::filesystem::remove(path, ec);
+  }
+  // Only if it's empty
+  std::filesystem::remove(staging, ec);
+}
 
 download_result download_content(const download_request &request,
                                  const std::stop_token &stop) {

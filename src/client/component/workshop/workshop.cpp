@@ -1428,6 +1428,8 @@ public:
           "use)");
 
       dlc_popup_thread_obj = std::thread(dlc_popup_thread_func);
+      // A download cleans up too, but there may not be another one
+      scheduler::once(remove_old_downloads, scheduler::pipeline::slow);
 
       command::add("userContentReload", [](const command::params &params) {
         game::ugc::UGC_LoadPools_Impl();

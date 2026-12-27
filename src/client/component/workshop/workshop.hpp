@@ -145,6 +145,8 @@ struct download_job {
   std::function<bool(const std::filesystem::path &folder)> accept{};
 };
 
+// Deletes downloads that nobody continued for two weeks
+void remove_old_downloads();
 download_result download_item(const download_job &job,
                               std::filesystem::path *installed = nullptr);
 const char *describe(download_result result);

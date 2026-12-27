@@ -16,6 +16,8 @@
 namespace workshop {
 namespace {
 constexpr std::chrono::hours MAX_UNFINISHED_AGE{24 * 14};
+// Two seconds of downloading before the time left is shown
+constexpr int32_t MIN_SPEED_SAMPLES = 4;
 
 std::atomic<bool> cancel_requested{false};
 
@@ -119,6 +121,10 @@ download_with_steamcmd(const download_job &job,
   return ec ? download_result::install_failed : download_result::success;
 }
 
+std::filesystem::path downloads_folder() {
+  return game::get_game_path() / "workshop_downloads";
+}
+
 // Leaves out the parts of a file that haven't been downloaded yet
 uint64_t size_on_disk(const std::filesystem::path &folder) {
   uint64_t total = 0;
@@ -132,22 +138,6 @@ uint64_t size_on_disk(const std::filesystem::path &folder) {
       total += size.QuadPart;
   }
   return total;
-}
-
-// Downloads that nobody continued
-void remove_old_downloads(const std::filesystem::path &downloads) {
-  const auto oldest =
-      std::filesystem::file_time_type::clock::now() - MAX_UNFINISHED_AGE;
-  std::vector<std::filesystem::path> old;
-  std::error_code ec;
-  for (const std::filesystem::directory_entry &entry :
-       std::filesystem::directory_iterator(downloads, ec)) {
-    std::error_code entry_ec;
-    if (entry.last_write_time(entry_ec) < oldest && !entry_ec)
-      old.push_back(entry.path());
-  }
-  for (const std::filesystem::path &path : old)
-    std::filesystem::remove_all(path, ec);
 }
 
 download_result run_download(const std::string_view &id, game::ZoneType type,
@@ -233,16 +223,32 @@ const char *describe(const download_result result) {
   }
 }
 
+void remove_old_downloads() {
+  const std::filesystem::path downloads = downloads_folder();
+  const auto oldest =
+      std::filesystem::file_time_type::clock::now() - MAX_UNFINISHED_AGE;
+  std::vector<std::filesystem::path> old;
+  std::error_code ec;
+  for (const std::filesystem::directory_entry &entry :
+       std::filesystem::directory_iterator(downloads, ec)) {
+    std::error_code entry_ec;
+    if (entry.last_write_time(entry_ec) < oldest && !entry_ec)
+      old.push_back(entry.path());
+  }
+  for (const std::filesystem::path &path : old)
+    std::filesystem::remove_all(path, ec);
+}
+
 download_result download_item(const download_job &job,
                               std::filesystem::path *installed) {
   const std::filesystem::path game_path = game::get_game_path();
   const workshop_info info = get_steam_workshop_info(job.id);
 
   // What's in here stays when the download stops, so it can continue later
-  const std::filesystem::path downloads = game_path / "workshop_downloads";
+  const std::filesystem::path downloads = downloads_folder();
   const std::filesystem::path staging = downloads / job.id;
   const std::filesystem::path steamcmd_staging = downloads / (job.id + "_cmd");
-  remove_old_downloads(downloads);
+  remove_old_downloads();
 
   ULARGE_INTEGER free_bytes{};
   if (info.file_size &&
@@ -263,10 +269,20 @@ download_result download_item(const download_job &job,
   std::thread reporter([&] {
     double speed = 0.0;
     uint64_t last = 0;
+    int32_t samples = 0;
     while (!done) {
       std::this_thread::sleep_for(500ms);
       const uint64_t received = progress.received;
-      speed = 0.3 * static_cast<double>(received - last) * 2.0 + 0.7 * speed;
+      const double current = static_cast<double>(received - last) * 2.0;
+      if (received && !samples) {
+        // It starts partway through this one, so it doesn't count
+        samples = 1;
+      } else if (received) {
+        // Averaging in the zero from before the start would take a while to
+        // catch up
+        speed = samples == 1 ? current : 0.3 * current + 0.7 * speed;
+        ++samples;
+      }
       last = received;
 
       download_status status{};
@@ -280,7 +296,8 @@ download_result download_item(const download_job &job,
       } else if (progress.retrying) {
         status.message = "Retrying...";
       }
-      if (speed > 1024.0 && status.total > status.downloaded) {
+      if (samples >= MIN_SPEED_SAMPLES && speed > 1024.0 &&
+          status.total > status.downloaded) {
         status.eta = static_cast<int64_t>(
             static_cast<double>(status.total - status.downloaded) / speed);
       }

@@ -51,6 +51,10 @@ job_ptr next_job;
 job_ptr current_job;
 std::jthread worker;
 
+std::filesystem::path staging_folder() {
+  return game::get_game_path() / "fastdl_downloads";
+}
+
 bool is_in_match() {
   return game::com::Com_IsInGame() && !game::com::Com_IsRunningUILevel();
 }
@@ -474,7 +478,7 @@ void sync(server_content content, std::function<void(sync_result)> done) {
       downloads_enabled()) {
     job = std::make_shared<sync_job>();
     job->request.base_urls = content.base_urls;
-    job->request.staging = game::get_game_path() / "fastdl_downloads";
+    job->request.staging = staging_folder();
     for (const server_item &item : content.items) {
       job->request.items.push_back(make_item(item));
     }
@@ -515,6 +519,9 @@ public:
         "cl_wwwDownload", true, game::dvarFlags_e::ARCHIVE,
         "Download missing and outdated maps and mods from the server");
     command::add("fastdl_cancel", [] { downloads_ui::cancel(); });
+    // A download cleans up too, but there may not be another one
+    scheduler::once([] { remove_old_parts(staging_folder()); },
+                    scheduler::pipeline::slow);
     scheduler::loop(restore_own_copies, scheduler::pipeline::main, 1s);
   }
 

@@ -66,6 +66,9 @@ struct download_result {
   std::vector<item_result> items;
 };
 
+// Deletes unfinished files that nobody continued for two weeks
+void remove_old_parts(const std::filesystem::path &staging);
+
 // Brings the content in line with the server's. Blocks until that's done.
 download_result download_content(const download_request &request,
                                  const std::stop_token &stop);
