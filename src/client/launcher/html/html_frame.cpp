@@ -446,7 +446,13 @@ html_argument
 html_frame::invoke_callback(const int id,
                             const std::vector<html_argument> &params) const {
   if (id >= 0 && static_cast<size_t>(id) < this->callbacks_.size()) {
-    return this->callbacks_[id].second(params);
+    const auto &[name, callback] = this->callbacks_[id];
+    // An exception can't pass through the browser that called this
+    try {
+      return callback(params);
+    } catch (const std::exception &e) {
+      printf("Launcher function '%s' failed: %s\n", name.c_str(), e.what());
+    }
   }
   return {};
 }

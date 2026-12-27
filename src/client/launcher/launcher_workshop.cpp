@@ -3,11 +3,13 @@
 #include <component/workshop/workshop.hpp>
 
 #include <launcher/html/html_frame.hpp>
+#include <launcher/launcher_tasks.hpp>
 #include <launcher/launcher_workshop.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <future>
 #include <map>
 #include <mutex>
 #include <regex>
@@ -75,6 +77,8 @@ struct workshop_browse_state {
   bool loading = false;
   bool complete = false;
   uint64_t request_token = 0;
+  // Goes up when the items change, so the page only fetches them then
+  uint64_t revision = 0;
 };
 
 std::mutex workshop_browse_mutex;
@@ -89,8 +93,6 @@ struct workshop_search_cache_entry {
 
 constexpr auto workshop_search_cache_ttl = std::chrono::minutes(10);
 constexpr size_t workshop_search_cache_max_entries = 24;
-constexpr int workshop_browse_item_batch_delay_ms = 100;
-constexpr int workshop_search_item_batch_delay_ms = 0;
 
 std::mutex workshop_search_cache_mutex;
 std::map<std::string, workshop_search_cache_entry> workshop_search_cache{};
@@ -112,6 +114,7 @@ void begin_browse_request(const uint64_t token, const std::string &mode,
   std::lock_guard lock(workshop_browse_mutex);
   workshop_browse_state_data.items_json =
       seed_items_json.empty() ? "[]" : seed_items_json;
+  ++workshop_browse_state_data.revision;
   workshop_browse_state_data.mode = mode;
   workshop_browse_state_data.query = query;
   workshop_browse_state_data.source = source;
@@ -134,6 +137,7 @@ void set_browse_request_items(const uint64_t token, std::string items_json,
 
   workshop_browse_state_data.items_json =
       items_json.empty() ? "[]" : std::move(items_json);
+  ++workshop_browse_state_data.revision;
   workshop_browse_state_data.source = source;
   workshop_browse_state_data.error.clear();
 }
@@ -152,6 +156,7 @@ void set_browse_request_error(const uint64_t token, std::string error,
 
   if (replace_items) {
     workshop_browse_state_data.items_json = "[]";
+    ++workshop_browse_state_data.revision;
   }
 
   workshop_browse_state_data.source = source;
@@ -478,14 +483,6 @@ scrape_ids_and_ratings(const std::string &html) {
   return items;
 }
 
-struct workshop_scrape_result {
-  bool success = false;
-  std::vector<std::string> ids{};
-  std::map<std::string, int> ratings{};
-  std::unordered_map<std::string, uint64_t> sizes{};
-  std::string error{};
-};
-
 struct workshop_fetch_result {
   bool success = false;
   std::string items_json = "[]";
@@ -529,139 +526,140 @@ utils::http::headers build_workshop_headers() {
   return h;
 }
 
-workshop_scrape_result
-scrape_workshop_listing_pages(const std::function<std::string(int)> &build_url,
-                              const int max_pages, const int page_delay_ms,
-                              const uint64_t request_token) {
-  workshop_scrape_result result{};
-  auto headers = build_workshop_headers();
-  std::set<std::string> seen_ids{};
-  bool saw_response = false;
+void append_workshop_items(
+    std::vector<std::string> &item_objects, const std::vector<std::string> &ids,
+    const std::map<std::string, int> &ratings,
+    const std::unordered_map<std::string, uint64_t> &sizes) {
+  for (const auto &item : ::workshop::get_details(ids)) {
+    const std::string description =
+        item.description.size() > 2000
+            ? item.description.substr(0, 2000) + "..."
+            : item.description;
+    const std::string image_url =
+        item.preview_url.empty()
+            ? extract_image_url_from_description(description)
+            : item.preview_url;
+    const auto rating = ratings.find(item.id);
 
-  for (int page = 1;
-       page <= max_pages && is_active_browse_request(request_token); ++page) {
-    try {
-      const auto resp = utils::http::get_data(build_url(page), headers, {}, 5);
-      if (!resp || resp->empty()) {
-        if (!saw_response && result.error.empty()) {
-          result.error = "Steam workshop returned an empty response.";
-        }
-        break;
-      }
-
-      saw_response = true;
-
-      const auto page_results = scrape_ids_and_ratings(*resp);
-      result.sizes.merge(::workshop::parse_page_sizes(*resp));
-      if (page_results.empty()) {
-        break;
-      }
-
-      for (const auto &[id, rating] : page_results) {
-        if (id.empty() || seen_ids.count(id)) {
-          continue;
-        }
-
-        seen_ids.insert(id);
-        result.ids.push_back(id);
-        result.ratings[id] = rating;
-      }
-
-      if (page < max_pages && page_delay_ms > 0) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(page_delay_ms));
-      }
-    } catch (...) {
-      if (!saw_response && result.error.empty()) {
-        result.error = "Steam workshop request failed.";
-      }
-      break;
-    }
+    rapidjson::StringBuffer item_buf;
+    rapidjson::Writer<rapidjson::StringBuffer> w(item_buf);
+    w.StartObject();
+    w.Key("id");
+    w.String(item.id.c_str());
+    w.Key("title");
+    w.String(html_decode(item.title).c_str());
+    w.Key("description");
+    w.String(description.c_str());
+    w.Key("imageUrl");
+    w.String(image_url.c_str());
+    w.Key("starRating");
+    w.Int(rating != ratings.end() ? rating->second : 0);
+    w.Key("subs");
+    w.Int64(item.subs);
+    w.Key("favorites");
+    w.Int64(item.favorites);
+    const auto page_size = sizes.find(item.id);
+    w.Key("file_size");
+    w.Uint64(item.file_size || page_size == sizes.end() ? item.file_size
+                                                        : page_size->second);
+    w.Key("tags");
+    w.StartArray();
+    for (const auto &tag : item.tags)
+      w.String(tag.c_str());
+    w.EndArray();
+    w.EndObject();
+    item_objects.emplace_back(item_buf.GetString(), item_buf.GetSize());
   }
-
-  result.success = saw_response;
-  if (!result.success && result.error.empty()) {
-    result.error = "Steam workshop did not return any data.";
-  }
-
-  return result;
 }
 
-workshop_fetch_result build_workshop_items_json(
-    const std::vector<std::string> &ids,
-    const std::map<std::string, int> &item_ratings,
-    const std::unordered_map<std::string, uint64_t> &sizes,
-    const uint64_t request_token, const int batch_delay_ms) {
-  workshop_fetch_result result{};
-  std::vector<std::string> item_objects{};
-  constexpr size_t batch_size = 20;
+struct workshop_page {
+  std::optional<std::string> html;
+  std::vector<std::pair<std::string, int>> items;
+};
 
-  for (size_t i = 0; i < ids.size() && is_active_browse_request(request_token);
-       i += batch_size) {
-    const std::vector<std::string> batch(
-        ids.begin() + i, ids.begin() + std::min(i + batch_size, ids.size()));
-    for (const auto &item : ::workshop::get_details(batch)) {
-      const std::string description =
-          item.description.size() > 2000
-              ? item.description.substr(0, 2000) + "..."
-              : item.description;
-      const std::string image_url =
-          item.preview_url.empty()
-              ? extract_image_url_from_description(description)
-              : item.preview_url;
-      const auto rating = item_ratings.find(item.id);
-
-      rapidjson::StringBuffer item_buf;
-      rapidjson::Writer<rapidjson::StringBuffer> w(item_buf);
-      w.StartObject();
-      w.Key("id");
-      w.String(item.id.c_str());
-      w.Key("title");
-      w.String(html_decode(item.title).c_str());
-      w.Key("description");
-      w.String(description.c_str());
-      w.Key("imageUrl");
-      w.String(image_url.c_str());
-      w.Key("starRating");
-      w.Int(rating != item_ratings.end() ? rating->second : 0);
-      w.Key("subs");
-      w.Int64(item.subs);
-      w.Key("favorites");
-      w.Int64(item.favorites);
-      const auto page_size = sizes.find(item.id);
-      w.Key("file_size");
-      w.Uint64(item.file_size || page_size == sizes.end() ? item.file_size
-                                                          : page_size->second);
-      w.Key("tags");
-      w.StartArray();
-      for (const auto &tag : item.tags)
-        w.String(tag.c_str());
-      w.EndArray();
-      w.EndObject();
-      item_objects.emplace_back(item_buf.GetString(), item_buf.GetSize());
+// Fetches the pages of a list one after another, as Steam refuses quick bursts
+// of requests. The items of a page are shown before the next page is there.
+workshop_fetch_result
+fetch_workshop_pages(const std::function<std::string(int)> &build_url,
+                     const int max_pages, const int page_delay_ms,
+                     const uint64_t request_token) {
+  const auto fetch_page = [&](const int page) {
+    try {
+      workshop_page result;
+      result.html = utils::http::get_data(build_url(page),
+                                          build_workshop_headers(), {}, 5);
+      if (result.html) {
+        result.items = scrape_ids_and_ratings(*result.html);
+      }
+      return result;
+    } catch (const std::exception &) {
+      return workshop_page{};
     }
+  };
 
-    if (!item_objects.empty()) {
-      result.items_json = serialize_workshop_item_objects(item_objects);
-      set_browse_request_items(request_token, result.items_json, "network");
-    }
-    if (i + batch_size < ids.size() && batch_delay_ms > 0)
-      std::this_thread::sleep_for(std::chrono::milliseconds(batch_delay_ms));
+  std::set<std::string> seen_ids;
+  std::vector<std::string> item_objects;
+  bool saw_items = false;
+
+  // Items saved from last time stay until the whole list is there, instead of
+  // making way for a few new ones
+  bool has_cached_items = false;
+  {
+    std::lock_guard lock(workshop_browse_mutex);
+    has_cached_items = workshop_browse_state_data.items_json != "[]";
   }
 
-  if (item_objects.empty() && !ids.empty()) {
-    result.error = "Steam workshop item details could not be loaded.";
-    return result;
+  workshop_page page = fetch_page(1);
+  if (!page.html || page.html->empty()) {
+    return {false, "[]", "Steam workshop did not return any data."};
   }
-  result.success = true;
-  result.items_json = serialize_workshop_item_objects(item_objects);
-  return result;
+
+  for (int number = 1;
+       !page.items.empty() && is_active_browse_request(request_token);
+       ++number) {
+    std::future<workshop_page> next;
+    if (number < max_pages) {
+      next = std::async(std::launch::async, [&fetch_page, number,
+                                             page_delay_ms] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(page_delay_ms));
+        return fetch_page(number + 1);
+      });
+    }
+
+    std::vector<std::string> ids;
+    std::map<std::string, int> ratings;
+    for (const auto &[id, rating] : page.items) {
+      if (!id.empty() && seen_ids.insert(id).second) {
+        ids.push_back(id);
+        ratings[id] = rating;
+      }
+    }
+    if (!ids.empty()) {
+      saw_items = true;
+      const size_t count = item_objects.size();
+      append_workshop_items(item_objects, ids, ratings,
+                            ::workshop::parse_page_sizes(*page.html));
+      if (item_objects.size() != count && !has_cached_items) {
+        set_browse_request_items(request_token,
+                                 serialize_workshop_item_objects(item_objects),
+                                 "network");
+      }
+    }
+
+    page = next.valid() ? next.get() : workshop_page{};
+  }
+
+  if (saw_items && item_objects.empty()) {
+    return {false, "[]", "Steam workshop item details could not be loaded."};
+  }
+  return {true, serialize_workshop_item_objects(item_objects), {}};
 }
 
 workshop_fetch_result search_workshop_by_name(const std::string &search_text,
                                               const uint64_t request_token) {
   try {
     const std::string encoded_query = url_encode(search_text);
-    const auto listing = scrape_workshop_listing_pages(
+    return fetch_workshop_pages(
         [&](const int page) {
           return "https://steamcommunity.com/workshop/browse/"
                  "?appid=311210&searchtext=" +
@@ -671,16 +669,6 @@ workshop_fetch_result search_workshop_by_name(const std::string &search_text,
                  std::to_string(page);
         },
         10, 0, request_token);
-
-    if (!listing.success) {
-      return {false, "[]",
-              listing.error.empty() ? "Unable to load workshop search results."
-                                    : listing.error};
-    }
-
-    return build_workshop_items_json(listing.ids, listing.ratings,
-                                     listing.sizes, request_token,
-                                     workshop_search_item_batch_delay_ms);
   } catch (...) {
     return {false, "[]", "Unexpected workshop search error."};
   }
@@ -722,23 +710,13 @@ workshop_fetch_result fetch_all_workshop_items(const uint64_t request_token,
   const bool recent = sort == "mostrecent";
   try {
     const std::string sort_query = workshop_browse_sort_query(sort);
-    const auto listing = scrape_workshop_listing_pages(
+    return fetch_workshop_pages(
         [&](const int page) {
           return "https://steamcommunity.com/workshop/browse/"
                  "?appid=311210&section=readytouseitems&" +
                  sort_query + "&p=" + std::to_string(page);
         },
         recent ? 20 : 5, 200, request_token);
-
-    if (!listing.success) {
-      return {false, "[]",
-              listing.error.empty() ? "Unable to load workshop browse results."
-                                    : listing.error};
-    }
-
-    return build_workshop_items_json(listing.ids, listing.ratings,
-                                     listing.sizes, request_token,
-                                     workshop_browse_item_batch_delay_ms);
   } catch (...) {
     return {false, "[]", "Unexpected workshop browse error."};
   }
@@ -923,15 +901,25 @@ void register_callbacks(html_frame *frame) {
         const auto [entry, added] = size_lookup.try_emplace(id);
         if (added) {
           std::thread([id] {
-            const uint64_t size =
-                ::workshop::scrape_workshop_file_size_bytes(id);
+            uint64_t size = 0;
+            try {
+              size = ::workshop::scrape_workshop_file_size_bytes(id);
+            } catch (const std::exception &e) {
+              printf("Unable to look up a Workshop size: %s\n", e.what());
+            }
             std::lock_guard lock(size_lookup_mutex);
             size_lookup[id] = size;
           }).detach();
         }
-        return entry->second
-                   ? CComVariant(std::to_string(*entry->second).c_str())
-                   : CComVariant("");
+        if (!entry->second) {
+          return CComVariant("");
+        }
+        const uint64_t size = *entry->second;
+        if (!size) {
+          // The lookup failed, so the next one tries again
+          size_lookup.erase(entry);
+        }
+        return CComVariant(std::to_string(size).c_str());
       });
 
   frame->register_callback(
@@ -955,16 +943,14 @@ void register_callbacks(html_frame *frame) {
         return utf8_variant(std::string(buf.GetString(), buf.GetSize()));
       });
 
-  frame->register_callback(
-      "workshopCheckInstalled",
-      [](const std::vector<html_argument> &params) -> CComVariant {
-        if (params.empty() || !params[0].is_string())
-          return CComVariant("");
-        auto id = extract_workshop_id(params[0].get_string());
-        if (id.empty())
-          return CComVariant("");
-        return CComVariant(::workshop::find_installed(id).string().c_str());
-      });
+  tasks::register_task(frame, "workshopCheckInstalled", tasks::access::read,
+                       [](const std::string &link) -> std::string {
+                         const std::string id = extract_workshop_id(link);
+                         return !id.empty() &&
+                                        !::workshop::find_installed(id).empty()
+                                    ? "installed"
+                                    : "";
+                       });
 
   frame->register_callback(
       "workshopDownload",
@@ -1056,8 +1042,10 @@ void register_callbacks(html_frame *frame) {
 
   frame->register_callback(
       "workshopGetBrowseState",
-      [](const std::vector<html_argument> & /*params*/) -> CComVariant {
+      [](const std::vector<html_argument> &params) -> CComVariant {
         std::lock_guard lock(workshop_browse_mutex);
+        const std::string revision =
+            std::to_string(workshop_browse_state_data.revision);
 
         rapidjson::StringBuffer buf;
         rapidjson::Writer<rapidjson::StringBuffer> w(buf);
@@ -1076,16 +1064,16 @@ void register_callbacks(html_frame *frame) {
         w.Bool(workshop_browse_state_data.complete);
         w.Key("requestToken");
         w.Uint64(workshop_browse_state_data.request_token);
-        w.Key("items");
+        w.Key("revision");
+        w.String(revision.c_str());
 
-        rapidjson::Document items_doc;
-        if (!items_doc.Parse(workshop_browse_state_data.items_json.c_str())
-                 .HasParseError() &&
-            items_doc.IsArray()) {
-          items_doc.Accept(w);
-        } else {
-          w.StartArray();
-          w.EndArray();
+        // The page already has the items of the revision it names
+        const bool has_items = !params.empty() && params[0].is_string() &&
+                               params[0].get_string() == revision;
+        if (!has_items) {
+          const std::string &items = workshop_browse_state_data.items_json;
+          w.Key("items");
+          w.RawValue(items.data(), items.size(), rapidjson::kArrayType);
         }
 
         w.EndObject();

@@ -85,6 +85,12 @@
           return;
         }
 
+        // Hold still while the launcher is hidden or behind the game
+        if (document.hidden || !document.hasFocus()) {
+          setTimeout(animateEmbers, 500);
+          return;
+        }
+
         var now = Date.now();
         if (now >= nextEmber && embers.length < 26) {
           addEmber(false);
@@ -537,6 +543,30 @@
   }
   window.getExternal = getExternal;
 
+  // Runs one of the launcher's longer jobs without freezing its window, then
+  // hands over the text it returned. That is "error" if the job failed.
+  function runTask(name, argument, onDone) {
+    var id = "";
+    try {
+      id = getExternal()[name](argument || "");
+    } catch (e) {}
+    if (!id) {
+      onDone("error");
+      return;
+    }
+    var poll = setInterval(function () {
+      var result = "";
+      try {
+        result = getExternal().getTaskResult(id);
+      } catch (e) {
+        result = "done:error";
+      }
+      if (!result) return;
+      clearInterval(poll);
+      onDone(String(result).substring("done:".length));
+    }, 100);
+  }
+
   var gearBtn = document.getElementById("gearBtn");
   var launchDropdown = document.getElementById("launchDropdown");
 
@@ -897,15 +927,16 @@
     workshopBrowseLoading = false;
   }
 
+  var workshopBrowseRevision = "";
   function getWorkshopBrowseState() {
     try {
       var ex = getExternal();
       if (!ex || !ex.workshopGetBrowseState) return null;
-      var stateJson = ex.workshopGetBrowseState();
+      var stateJson = ex.workshopGetBrowseState(workshopBrowseRevision);
       if (!stateJson) return null;
       var state =
         typeof stateJson === "string" ? JSON.parse(stateJson) : stateJson;
-      if (!state || !Array.isArray(state.items)) return null;
+      if (!state) return null;
       return state;
     } catch (e) {
       return null;
@@ -920,7 +951,11 @@
       workshopBrowseMode === "search" ? state.query || "" : "";
     workshopBrowseError = state.error || "";
     workshopBrowseSource = state.source || "none";
-    workshopBrowseItems = Array.isArray(state.items) ? state.items : [];
+    // Only sent when they changed
+    if (Array.isArray(state.items)) {
+      workshopBrowseItems = state.items;
+      workshopBrowseRevision = String(state.revision || "");
+    }
   }
 
   function workshopBrowseSort() {
@@ -987,6 +1022,7 @@
       clearInterval(_workshopBrowsePollInterval);
       _workshopBrowsePollInterval = null;
     }
+    workshopBrowseRevision = "";
     var pollCount = 0;
     var maxPolls = 400;
     var lastRenderKey = "";
@@ -1006,7 +1042,7 @@
           workshopBrowseSearchTerm,
           workshopBrowseSource,
           workshopBrowseError,
-          workshopBrowseItems.length,
+          workshopBrowseRevision,
         ].join("|");
 
         if (renderKey !== lastRenderKey) {
@@ -1032,7 +1068,7 @@
         if (workshopBrowseItems.length > 0) renderWorkshopBrowse();
         else showWorkshopEmpty(workshopBrowseError);
       }
-    }, 100);
+    }, 250);
 
     _workshopBrowsePollInterval = pollInterval;
   }
@@ -1781,7 +1817,7 @@
     return null;
   }
 
-  function doStartWorkshopDownload(id, displayName, update) {
+  function doStartWorkshopDownload(id, displayName, update, checked) {
     try {
       var ex = getExternal();
       if (!ex || !ex.workshopDownload) return;
@@ -1791,36 +1827,28 @@
           displayName ||
           id
       );
-      if (!update && ex.workshopCheckInstalled) {
-        var inst = ex.workshopCheckInstalled(String(id));
-        if (inst && inst.length > 0) {
-          if (libraryItem && libraryItem.needsUpdate) {
-            showConfirm(
-              "Update available",
-              createNode("p", "", [
-                createNode("strong", "", [name]),
-                " is installed and a newer version is on the Workshop. Update it now?",
-              ]),
-              function () {
-                doStartWorkshopDownload(id, displayName, true);
-              },
-              "Update"
-            );
-          } else {
-            showConfirm(
-              "Already installed",
-              createNode("p", "", [
-                createNode("strong", "", [name]),
-                " is already installed. Download it again to get the latest version or repair missing files?",
-              ]),
-              function () {
-                doStartWorkshopDownload(id, displayName, true);
-              },
-              "Reinstall"
-            );
+      if (!update && !checked) {
+        runTask("workshopCheckInstalled", String(id), function (installed) {
+          if (installed !== "installed") {
+            doStartWorkshopDownload(id, displayName, false, true);
+            return;
           }
-          return;
-        }
+          var outdated = libraryItem && libraryItem.needsUpdate;
+          showConfirm(
+            outdated ? "Update available" : "Already installed",
+            createNode("p", "", [
+              createNode("strong", "", [name]),
+              outdated
+                ? " is installed and a newer version is on the Workshop. Update it now?"
+                : " is already installed. Download it again to get the latest version or repair missing files?",
+            ]),
+            function () {
+              doStartWorkshopDownload(id, displayName, true);
+            },
+            outdated ? "Update" : "Reinstall"
+          );
+        });
+        return;
       }
       var result =
         update && ex.workshopUpdate
@@ -1964,7 +1992,7 @@
             window._workshopPollInterval = null;
           }
           workshopDownloadBtn.disabled = false;
-          setTimeout(refreshModsGrid, 500);
+          if (getSetting("autoRefresh")) setTimeout(refreshModsGrid, 500);
           if (window._lastWorkshopTerminalState !== status.message) {
             window._lastWorkshopTerminalState = status.message;
             if (isDone) {
@@ -2272,6 +2300,10 @@
     if (modsPagination) modsPagination.style.display = "none";
   }
 
+  function readLibraryState(ex) {
+    return JSON.parse(ex.workshopListState());
+  }
+
   function finishModsRefresh(items) {
     modsItemsCache = items;
     modsInitialized = true;
@@ -2296,24 +2328,30 @@
     }
     try {
       if (!modsInitialized) {
-        var cached = readLibraryList(ex);
-        if (cached.length) {
-          finishModsRefresh(cached);
-        } else {
-          updateLibraryCount(0);
-          showLibraryState(
-            '<div class="loading-spinner"></div>',
-            "Scanning installed items..."
-          );
-        }
+        updateLibraryCount(0);
+        showLibraryState(
+          '<div class="loading-spinner"></div>',
+          "Scanning installed items..."
+        );
       }
       setLibraryRefreshing(true);
+      var shownRevision = readLibraryState(ex).revision;
       ex.workshopListAsync();
       if (_modsListPollInterval) clearInterval(_modsListPollInterval);
       var polls = 0;
       _modsListPollInterval = setInterval(function () {
         try {
-          if (ex.workshopListIsLoading() === "true" && ++polls < 300) return;
+          var state = readLibraryState(ex);
+          if (state.loading && ++polls < 300) {
+            // The names come first, sizes and updates follow
+            if (state.revision !== shownRevision) {
+              shownRevision = state.revision;
+              modsItemsCache = readLibraryList(ex);
+              modsInitialized = true;
+              renderModsPage();
+            }
+            return;
+          }
           clearInterval(_modsListPollInterval);
           _modsListPollInterval = null;
           finishModsRefresh(readLibraryList(ex));
@@ -2690,14 +2728,14 @@
         if (cpCount > 300) {
           clearInterval(checkPoll);
           document.getElementById("checkUpdatesBtn").disabled = false;
+          showMessage("Updates", "Checking for updates took too long.");
           return;
         }
         try {
           var ex2 = getExternal();
           if (!ex2) return;
-          var isLoading =
-            ex2.workshopListIsLoading && ex2.workshopListIsLoading() === "true";
-          if (!isLoading) {
+          var libraryState = readLibraryState(ex2);
+          if (!libraryState.loading) {
             clearInterval(checkPoll);
             var list = ex2.workshopList();
             if (!list || list.length === 0) {
@@ -2716,6 +2754,14 @@
                 String(items2[ui].id).length > 0
               )
                 toUpdate.push(items2[ui]);
+            }
+            if (!libraryState.steamReached) {
+              document.getElementById("checkUpdatesBtn").disabled = false;
+              showMessage(
+                "Updates",
+                "Steam could not be reached, so updates could not be checked. Try again in a moment."
+              );
+              return;
             }
             if (toUpdate.length === 0) {
               document.getElementById("checkUpdatesBtn").disabled = false;
@@ -2805,17 +2851,20 @@
       multiplayer: false,
       zombies: false,
     };
-    try {
-      var ex = getExternal();
-      if (ex && ex.getModeFilesInfo) {
-        var raw = ex.getModeFilesInfo();
-        modeFilesInfo = typeof raw === "string" ? JSON.parse(raw) : raw;
-      } else {
-        modeFilesInfo = {};
+    modeFilesInfo = {};
+    runTask("getModeFilesInfo", "", function (result) {
+      try {
+        modeFilesInfo = JSON.parse(result);
+      } catch (e) {
+        list.innerHTML =
+          '<div style="text-align:center;padding:16px;color:rgba(200,196,192,0.5);">The game files could not be read.</div>';
+        return;
       }
-    } catch (e) {
-      modeFilesInfo = {};
-    }
+      showComponents(list);
+    });
+  }
+
+  function showComponents(list) {
     var items = [
       { id: "campaign", name: "Campaign", prefix: "cp_" },
       { id: "multiplayer", name: "Multiplayer", prefix: "mp_" },
@@ -2904,20 +2953,19 @@
         names.join(", ") +
         "? This cannot be undone.",
       function () {
-        try {
-          var ex = getExternal();
-          if (ex && ex.removeModeFiles) {
-            var result = ex.removeModeFiles(selected.join(","));
-            var r = typeof result === "string" ? JSON.parse(result) : result;
+        showMessage("Delete Game Modes", "Removing files...");
+        runTask("removeModeFiles", selected.join(","), function (result) {
+          try {
+            var r = JSON.parse(result);
             var msg =
               "Removed " + r.removedCount + " files (" + r.removedSize + ")";
             if (r.failedCount > 0)
               msg += "\nFailed to remove " + r.failedCount + " files";
             showMessage("Delete Complete", msg);
+          } catch (e) {
+            showMessage("Error", "The files could not be removed.");
           }
-        } catch (e) {
-          showMessage("Error", "Failed to remove files: " + e.message);
-        }
+        });
       }
     );
   };
@@ -3139,12 +3187,7 @@
               verifyStartBtn.textContent = "Verify Again";
               verifyStartBtn.style.display = "";
               verifyStartBtn.onclick = startVerify;
-            } else if (
-              !st.running &&
-              st.message &&
-              (st.message.indexOf("Cancelled") !== -1 ||
-                st.message.indexOf("No game files") !== -1)
-            ) {
+            } else if (!st.running && st.message) {
               clearInterval(verifyPollInterval);
               verifyPollInterval = null;
               verifyCancelBtn.style.display = "none";
@@ -3514,8 +3557,8 @@
         "Clear Profile Data",
         "Delete boiii_players? This removes saves, settings, and custom binds. A backup is saved first, so you can restore it from Profile Backups.",
         function () {
-          try {
-            var result = getExternal().clearProfileData();
+          showMessage("Clear Profile Data", "Backing up and removing...");
+          runTask("clearProfileData", "", function (result) {
             if (result === "game_running")
               showMessage(
                 "Clear Profile Data",
@@ -3523,7 +3566,6 @@
               );
             else if (result === "ok") {
               loadBinds();
-              loadProfileBackups();
               showMessage(
                 "Clear Profile Data",
                 "Profile data was removed. New defaults will be created on next launch."
@@ -3534,12 +3576,8 @@
                 "Clear Profile Data",
                 "Profile data could not be removed."
               );
-          } catch (e) {
-            showMessage(
-              "Clear Profile Data",
-              "Profile data could not be removed."
-            );
-          }
+            loadProfileBackups();
+          });
         }
       );
     };
@@ -3565,9 +3603,9 @@
     if (!storageResults) return;
     storageResults.innerHTML =
       '<div class="diagnostics-empty">Checking storage...</div>';
-    window.setTimeout(function () {
+    runTask("getStorageUsage", "", function (result) {
       try {
-        var usage = JSON.parse(getExternal().getStorageUsage() || "{}");
+        var usage = JSON.parse(result);
         storageResults.innerHTML = "";
         addStorageRow(
           storageResults,
@@ -3590,7 +3628,7 @@
         storageResults.innerHTML =
           '<div class="diagnostics-empty">Storage could not be checked.</div>';
       }
-    }, 0);
+    });
   }
 
   var storageCheckBtn = document.getElementById("storageCheckBtn");
@@ -3657,24 +3695,23 @@
               file +
               "? Your current profile is backed up first.",
             function () {
-              var result = "error";
-              try {
-                result = getExternal().restoreProfileBackup(file);
-              } catch (e) {}
-              if (result === "game_running")
-                showMessage(
-                  "Restore Profile",
-                  "Close the game before restoring a profile."
-                );
-              else if (result === "ok") {
-                loadBinds();
-                showMessage("Restore Profile", "Profile restored.");
-              } else
-                showMessage(
-                  "Restore Profile",
-                  "The profile could not be restored from this backup."
-                );
-              loadProfileBackups();
+              showMessage("Restore Profile", "Restoring...");
+              runTask("restoreProfileBackup", file, function (result) {
+                if (result === "game_running")
+                  showMessage(
+                    "Restore Profile",
+                    "Close the game before restoring a profile."
+                  );
+                else if (result === "ok") {
+                  loadBinds();
+                  showMessage("Restore Profile", "Profile restored.");
+                } else
+                  showMessage(
+                    "Restore Profile",
+                    "The profile could not be restored from this backup."
+                  );
+                loadProfileBackups();
+              });
             },
             "Restore"
           );
@@ -3692,17 +3729,18 @@
   var profileBackupBtn = document.getElementById("profileBackupBtn");
   if (profileBackupBtn) {
     profileBackupBtn.onclick = function () {
-      var file = "";
-      try {
-        file = getExternal().backUpProfile();
-      } catch (e) {}
-      showMessage(
-        "Back Up Profile",
-        file
-          ? "Profile backed up to " + file + "."
-          : "There is no profile data to back up yet."
-      );
-      loadProfileBackups();
+      showMessage("Back Up Profile", "Backing up...");
+      runTask("backUpProfile", "", function (file) {
+        showMessage(
+          "Back Up Profile",
+          file === "error"
+            ? "The profile could not be backed up."
+            : file
+              ? "Profile backed up to " + file + "."
+              : "There is no profile data to back up yet."
+        );
+        loadProfileBackups();
+      });
     };
   }
 
