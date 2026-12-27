@@ -44,6 +44,8 @@ constexpr int CHUNK_ATTEMPTS = 10;
 struct context {
   const download_job &job;
   cdn_progress &progress;
+  // Every file that belongs to the item, as returned by comparable
+  std::unordered_set<std::wstring> &expected;
 
   bool cancelled() const { return job.cancel && job.cancel->load(); }
 
@@ -53,6 +55,13 @@ struct context {
     }
   }
 };
+
+// Windows doesn't tell upper from lower case in paths
+std::wstring comparable(const std::filesystem::path &path) {
+  std::wstring text = path.lexically_normal().generic_wstring();
+  std::ranges::transform(text, text.begin(), ::towlower);
+  return text;
+}
 
 uint32_t rd_u32(const uint8_t *p) {
   return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
@@ -1017,78 +1026,191 @@ bool fetch_chunk(CURL *curl, const context &ctx, const chunk_info &chunk,
   return false;
 }
 
-bool write_file(const context &ctx, const file_mapping &file,
-                const std::filesystem::path &root, const std::string_view &key,
-                const std::vector<std::string> &hosts, uint32_t depot,
-                const std::string_view &token) {
-  if (!is_safe_relative(file.filename)) {
-    printf("[ Workshop ] Rejected unsafe path %s\n", file.filename.c_str());
-    return false;
-  }
-  const std::filesystem::path path = root / file.filename;
+// Makes room for a file that's filled in later, keeping what an earlier attempt
+// wrote. "resumed" tells whether there was one.
+bool reserve_file(const std::filesystem::path &path, const uint64_t size,
+                  bool &resumed) {
   std::error_code ec;
-  if (file.flags & DIR_FLAG) {
-    std::filesystem::create_directories(path, ec);
-    return !ec;
-  }
   std::filesystem::create_directories(path.parent_path(), ec);
-
-  HANDLE created = CreateFileW(path.c_str(), GENERIC_WRITE,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (created == INVALID_HANDLE_VALUE)
+  HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE)
     return false;
+  resumed = GetLastError() == ERROR_ALREADY_EXISTS;
   DWORD ignored = 0;
-  DeviceIoControl(created, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &ignored,
+  DeviceIoControl(file, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &ignored,
                   nullptr);
   LARGE_INTEGER end{};
-  end.QuadPart = static_cast<LONGLONG>(file.size);
-  const bool reserved = SetFilePointerEx(created, end, nullptr, FILE_BEGIN) &&
-                        SetEndOfFile(created);
-  CloseHandle(created);
-  if (!reserved)
-    return false;
+  end.QuadPart = static_cast<LONGLONG>(size);
+  const bool reserved =
+      SetFilePointerEx(file, end, nullptr, FILE_BEGIN) && SetEndOfFile(file);
+  CloseHandle(file);
+  return reserved;
+}
+
+struct chunk_task {
+  const chunk_info *chunk{};
+  const std::filesystem::path *path{};
+  uint64_t file_size{};
+  bool resumed{};
+};
+
+// Fills in chunks of any file. Keeps its connection and the last file open, as
+// opening them again for every small file takes longer than the file itself.
+class chunk_writer {
+public:
+  chunk_writer() : curl_(new_binary_session()) {}
+  ~chunk_writer() {
+    if (this->curl_)
+      curl_easy_cleanup(this->curl_);
+    this->close();
+  }
+
+  chunk_writer(chunk_writer &&) = delete;
+  chunk_writer(const chunk_writer &) = delete;
+  chunk_writer &operator=(chunk_writer &&) = delete;
+  chunk_writer &operator=(const chunk_writer &) = delete;
+
+  bool run(const context &ctx, const chunk_task &task,
+           const std::string_view &key, const std::vector<std::string> &hosts,
+           uint32_t depot, const std::string_view &token) {
+    const chunk_info &chunk = *task.chunk;
+    if (!this->curl_ || !this->open(*task.path))
+      return false;
+    if (task.resumed && this->is_written(chunk)) {
+      ctx.progress.written += chunk.original;
+      return true;
+    }
+
+    std::string plain;
+    DWORD wrote = 0;
+    if (!fetch_chunk(this->curl_, ctx, chunk, key, hosts, depot, token,
+                     plain) ||
+        chunk.offset + plain.size() > task.file_size ||
+        !this->seek(chunk.offset) ||
+        !WriteFile(this->file_, plain.data(), static_cast<DWORD>(plain.size()),
+                   &wrote, nullptr) ||
+        wrote != plain.size()) {
+      return false;
+    }
+    ctx.progress.written += plain.size();
+    return true;
+  }
+
+private:
+  CURL *curl_{};
+  HANDLE file_{INVALID_HANDLE_VALUE};
+  std::filesystem::path path_;
+
+  void close() {
+    if (this->file_ != INVALID_HANDLE_VALUE)
+      CloseHandle(this->file_);
+    this->file_ = INVALID_HANDLE_VALUE;
+  }
+
+  bool open(const std::filesystem::path &path) {
+    if (this->file_ != INVALID_HANDLE_VALUE && this->path_ == path)
+      return true;
+    this->close();
+    this->file_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    this->path_ = path;
+    return this->file_ != INVALID_HANDLE_VALUE;
+  }
+
+  bool seek(const uint64_t offset) {
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(offset);
+    return SetFilePointerEx(this->file_, position, nullptr, FILE_BEGIN);
+  }
+
+  // A chunk is named after the SHA-1 of its content
+  bool is_written(const chunk_info &chunk) {
+    std::string data(chunk.original, '\0');
+    DWORD read = 0;
+    return !data.empty() && this->seek(chunk.offset) &&
+           ReadFile(this->file_, data.data(), static_cast<DWORD>(data.size()),
+                    &read, nullptr) &&
+           read == data.size() &&
+           utils::cryptography::sha1::compute(data) == chunk.sha;
+  }
+};
+
+bool write_files(const context &ctx, const std::vector<file_mapping> &files,
+                 const std::filesystem::path &root, const std::string_view &key,
+                 const std::vector<std::string> &hosts, uint32_t depot,
+                 const std::string_view &token) {
+  std::vector<std::filesystem::path> paths;
+  paths.reserve(files.size());
+  std::vector<chunk_task> tasks;
+  for (const file_mapping &file : files) {
+    if (!is_safe_relative(file.filename)) {
+      printf("[ Workshop ] Rejected unsafe path %s\n", file.filename.c_str());
+      return false;
+    }
+    const std::filesystem::path &path =
+        paths.emplace_back(root / file.filename);
+    if (file.flags & DIR_FLAG) {
+      std::error_code ec;
+      std::filesystem::create_directories(path, ec);
+      if (ec)
+        return false;
+      continue;
+    }
+    bool resumed = false;
+    if (!reserve_file(path, file.size, resumed)) {
+      printf("[ Workshop ] Could not create %s\n", file.filename.c_str());
+      return false;
+    }
+    ctx.expected.insert(comparable(path));
+    for (const chunk_info &chunk : file.chunks)
+      tasks.push_back({&chunk, &path, file.size, resumed});
+  }
 
   std::atomic<size_t> next{0};
   std::atomic<bool> failed{false};
   std::vector<std::thread> workers;
-  const uint64_t count = std::clamp<size_t>(file.chunks.size(), 1, MAX_WORKERS);
-  for (size_t i = 0; i < count; ++i) {
+  for (size_t i = 0; i < std::min<size_t>(tasks.size(), MAX_WORKERS); ++i) {
     workers.emplace_back([&] {
-      HANDLE handle = CreateFileW(
-          path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-      CURL *curl = new_binary_session();
-      while (!failed && !ctx.cancelled()) {
-        const size_t index = next++;
-        if (index >= file.chunks.size())
-          break;
-        const chunk_info &chunk = file.chunks[index];
-        std::string plain;
-        LARGE_INTEGER pos{};
-        pos.QuadPart = static_cast<LONGLONG>(chunk.offset);
-        DWORD wrote = 0;
-        if (handle == INVALID_HANDLE_VALUE || !curl ||
-            !fetch_chunk(curl, ctx, chunk, key, hosts, depot, token, plain) ||
-            chunk.offset + plain.size() > file.size ||
-            !SetFilePointerEx(handle, pos, nullptr, FILE_BEGIN) ||
-            !WriteFile(handle, plain.data(), static_cast<DWORD>(plain.size()),
-                       &wrote, nullptr) ||
-            wrote != plain.size()) {
-          failed = true;
-          break;
+      try {
+        chunk_writer writer;
+        while (!failed && !ctx.cancelled()) {
+          const size_t index = next++;
+          if (index >= tasks.size())
+            break;
+          if (!writer.run(ctx, tasks[index], key, hosts, depot, token) &&
+              !failed.exchange(true) && !ctx.cancelled()) {
+            printf("[ Workshop ] Failed to download %s\n",
+                   tasks[index].path->filename().string().c_str());
+          }
         }
-        ctx.progress.written += plain.size();
+      } catch (const std::exception &ex) {
+        printf("[ Workshop ] Steam download failed: %s\n", ex.what());
+        failed = true;
       }
-      if (curl)
-        curl_easy_cleanup(curl);
-      if (handle != INVALID_HANDLE_VALUE)
-        CloseHandle(handle);
     });
   }
   for (auto &worker : workers)
     worker.join();
   return !failed && !ctx.cancelled();
+}
+
+// An earlier attempt may have been for another version of the item
+void remove_leftovers(const context &ctx,
+                      const std::filesystem::path &destination) {
+  std::vector<std::filesystem::path> leftovers;
+  std::error_code ec;
+  for (std::filesystem::recursive_directory_iterator it(destination, ec), end;
+       !ec && it != end; it.increment(ec)) {
+    std::error_code file_ec;
+    if (it->is_regular_file(file_ec) &&
+        !ctx.expected.contains(comparable(it->path())))
+      leftovers.push_back(it->path());
+  }
+  for (const std::filesystem::path &path : leftovers)
+    std::filesystem::remove(path, ec);
 }
 
 std::string unwrap_manifest(std::string blob, const std::string_view &key) {
@@ -1160,14 +1282,7 @@ bool download_content(steam3 &steam, const context &ctx, uint64_t hcontent,
   std::ranges::sort(files, [](const file_mapping &a, const file_mapping &b) {
     return a.chunks.size() > b.chunks.size();
   });
-  for (const file_mapping &file : files) {
-    if (!write_file(ctx, file, destination, key, hosts, depot, token)) {
-      if (!ctx.cancelled())
-        printf("[ Workshop ] Failed to download %s\n", file.filename.c_str());
-      return false;
-    }
-  }
-  return true;
+  return write_files(ctx, files, destination, key, hosts, depot, token);
 }
 
 bool download_pubfile(steam3 &steam, const context &ctx, uint64_t id,
@@ -1192,8 +1307,10 @@ bool download_pubfile(steam3 &steam, const context &ctx, uint64_t id,
   std::string name =
       info.filename.empty() ? std::to_string(id) + ".bin" : info.filename;
   const std::optional<std::string> data = get_binary(info.file_url);
-  return data && is_safe_relative(name) &&
-         utils::io::write_file((destination / name).string(), *data);
+  if (!data || !is_safe_relative(name))
+    return false;
+  ctx.expected.insert(comparable(destination / name));
+  return utils::io::write_file((destination / name).string(), *data);
 }
 } // namespace
 
@@ -1203,9 +1320,13 @@ bool download_from_steam(const std::string_view &workshop_id,
   const uint64_t id = std::strtoull(workshop_id.data(), nullptr, 10);
   if (id) {
     try {
-      const context ctx{job, progress};
+      std::unordered_set<std::wstring> expected;
+      const context ctx{job, progress, expected};
       steam3 steam(ctx);
-      return steam.connect() && download_pubfile(steam, ctx, id, destination);
+      if (!steam.connect() || !download_pubfile(steam, ctx, id, destination))
+        return false;
+      remove_leftovers(ctx, destination);
+      return true;
     } catch (const std::exception &ex) {
       printf("[ Workshop ] Steam download failed: %s\n", ex.what());
     }

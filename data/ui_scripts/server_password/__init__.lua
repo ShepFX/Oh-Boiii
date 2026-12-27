@@ -64,11 +64,9 @@ end
 
 installPasswordPrefill()
 
-local function connectToServer(controller, serverIndex, name, connectAddr)
-  if serverIndex and name then
-    Engine.SteamServerBrowser_AddFavoriteServer(serverIndex, true)
-  end
+local function connectToServer(controller, connectAddr)
   if connectAddr and connectAddr ~= "" then
+    game.addrecentserver(connectAddr)
     Engine.Exec(controller, "connect " .. connectAddr)
   end
 end
@@ -87,7 +85,7 @@ local function ensureKeyboardHandler(menu)
       local enteredPassword = event.input or ""
       Engine.SetDvar("password", enteredPassword)
       Engine.SetDvar("live_steam_server_password", enteredPassword)
-      connectToServer(join.controller, join.serverIndex, join.name, join.connectAddr)
+      connectToServer(join.controller, join.connectAddr)
       GoBack(join.widget, join.controller)
       return true
     end
@@ -104,12 +102,10 @@ JoinServerBrowser = function(widget, element, controller, menu)
     return
   end
 
-  local serverIndex = getServerModelValue(model, "serverIndex")
-  local name = getServerModelValue(model, "name")
   local connectAddr = getServerModelValue(model, "connectAddr")
 
   if not getServerModelValue(model, "passwordProtected") then
-    connectToServer(controller, serverIndex, name, connectAddr)
+    connectToServer(controller, connectAddr)
     GoBack(widget, controller)
     return
   end
@@ -117,8 +113,6 @@ JoinServerBrowser = function(widget, element, controller, menu)
   pendingJoin = {
     widget = widget,
     controller = controller,
-    serverIndex = serverIndex,
-    name = name,
     connectAddr = connectAddr,
   }
 

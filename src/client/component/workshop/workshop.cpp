@@ -450,8 +450,12 @@ void load_workshop_data(game::ugc::UGCItem *item) {
     return;
   }
 
-  if (!doc.HasMember("Title") || !doc.HasMember("Description") ||
-      !doc.HasMember("FolderName") || !doc.HasMember("PublisherID")) {
+  const auto has_text = [&doc](const char *name) {
+    const rapidjson::Value::ConstMemberIterator member = doc.FindMember(name);
+    return member != doc.MemberEnd() && member->value.IsString();
+  };
+  if (!has_text("Title") || !has_text("Description") ||
+      !has_text("FolderName") || !has_text("PublisherID")) {
     printf("[ Workshop ] workshop.json is invalid:\n%s\n", path);
     return;
   }
@@ -1252,7 +1256,7 @@ void offer_download(game::ZoneType zoneType, const std::string_view &name,
             std::format("Download {}?", game::toString(zoneType)), message,
             [id, zoneType] { start_download(id, zoneType); });
       },
-      scheduler::pipeline::async);
+      scheduler::pipeline::slow);
 }
 
 bool is_busy_downloading() {

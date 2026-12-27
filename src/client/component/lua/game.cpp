@@ -13,12 +13,11 @@
 #include <component/name.hpp>
 #include <component/network.hpp>
 #include <component/scheduler.hpp>
-#include <component/server_list.hpp>
+#include <component/server_browser.hpp>
 #include <component/toast.hpp>
 #include <component/workshop/workshop.hpp>
 #include <loader/component_loader.hpp>
 
-#include <steam/interfaces/matchmaking_servers.hpp>
 #include <steam/steam.hpp>
 #include <steam/voice.hpp>
 
@@ -506,7 +505,7 @@ luaReturnCount_e offercustommap(lua_State *luaVM) {
   static std::string offered;
   if (numeric && std::exchange(offered, id) != id) {
     scheduler::once([id] { workshop::check_valid_usermap_id(id, id, id); },
-                    scheduler::pipeline::async);
+                    scheduler::pipeline::slow);
   }
   lua_pushboolean(luaVM, numeric ? htrue : hfalse);
   return luaReturnCount_e::ONE;
@@ -659,79 +658,211 @@ luaReturnCount_e getclientoverridetag(lua_State *luaVM) {
   });
 }
 
-luaReturnCount_e getrawservercount(lua_State *luaVM) {
-  return call(luaVM, []() -> int32_t {
-    return steam::get_raw_internet_server_count();
-  });
+luaReturnCount_e refreshservers(lua_State *luaVM) {
+  return call(luaVM, [](const bool force) { server_browser::refresh(force); });
 }
 
-luaReturnCount_e isserverlistrefreshing(lua_State *luaVM) {
-  return call(luaVM,
-              []() -> bool { return steam::is_server_list_refreshing(); });
-}
-
-// The custom server browser tabs index the raw server list, which the engine's
-// favorite and history functions can't look up
-luaReturnCount_e addrawserverfavorite(lua_State *luaVM) {
-  return call(luaVM, [](const int32_t index, const bool history) {
-    const steam::gameserveritem_t *item =
-        steam::get_raw_internet_server_item(index);
-    if (!item) {
-      return;
-    }
-
-    const game::net::netadr_t addr = network::address_from_ip(
-        htonl(item->m_NetAdr.m_unIP), item->m_NetAdr.m_usConnectionPort);
-    if (history) {
-      server_list::add_recent_server(addr);
-    } else {
-      server_list::add_favorite_server(addr);
-    }
-  });
-}
-
-luaReturnCount_e getrawserverinfo(lua_State *luaVM) {
-  return call(luaVM, [](const int32_t index) -> table {
+luaReturnCount_e getserverstatus(lua_State *luaVM) {
+  return call(luaVM, []() -> table {
+    const server_browser::status status = server_browser::get_status();
     table t = table();
-    const steam::gameserveritem_t *item =
-        steam::get_raw_internet_server_item(index);
-    if (!item) {
+    t.set("revision", status.revision);
+    t.set("shown", status.shown);
+    t.set("total", status.total);
+    t.set("refreshing", status.refreshing);
+    t.set("failed", status.failed);
+    t.set("tab", static_cast<int>(status.current_tab));
+    t.set("search", status.search);
+    t.set("sort", static_cast<int>(status.sort.by));
+    t.set("descending", status.sort.descending);
+    t.set("activeFilters", status.filter.active_count());
+    t.set("players", static_cast<int>(status.filter.players));
+    t.set("ping", status.filter.max_ping);
+    t.set("password", static_cast<int>(status.filter.password));
+    t.set("hardcore", static_cast<int>(status.filter.hardcore));
+    t.set("dedicated", static_cast<int>(status.filter.dedicated));
+    t.set("gametype", status.filter.gametype);
+    t.set("map", status.filter.map);
+    t.set("mod", status.filter.mod);
+    return t;
+  });
+}
+
+luaReturnCount_e getserverrow(lua_State *luaVM) {
+  return call(luaVM, [](const int index) -> table {
+    const std::optional<server_browser::row> row =
+        server_browser::get_row(index);
+    table t = table();
+    if (!row) {
       return t;
     }
-
-    t.set("name", std::string(item->m_szServerName));
-    t.set("map", std::string(item->m_szMap));
-    t.set("desc", std::string(item->m_szGameDescription));
-    t.set("ping", item->m_nPing);
-    t.set("playerCount", item->m_nPlayers);
-    t.set("maxPlayers", item->m_nMaxPlayers);
-    t.set("botCount", item->m_nBotPlayers);
-    t.set("password", item->m_bPassword);
-    t.set("secure", item->m_bSecure);
-
-    const std::string tags = std::string(item->m_szGameTags);
-    const auto get_tag = [&](const char *key) -> std::string {
-      const char *val = game::info::Info_ValueForKey(tags.c_str(), key);
-      return val ? val : "";
-    };
-
-    t.set("gametype", get_tag("gametype"));
-    t.set("dedicated", get_tag("dedicated") == "true");
-    t.set("ranked", get_tag("ranked") == "true");
-    t.set("hardcore", get_tag("hardcore") == "true");
-    t.set("zombies", get_tag("zombies") == "true");
-    t.set("campaign", get_tag("campaign") == "true" ? 1 : 0);
-    t.set("rounds", std::atoi(get_tag("rounds").c_str()));
-    t.set("modName", get_tag("modName"));
-
-    const uint32_t ip = item->m_NetAdr.m_unIP;
-    const uint16_t port = item->m_NetAdr.m_usConnectionPort;
-    t.set("connectAddr", utils::string::va("%u.%u.%u.%u:%u", (ip >> 24) & 0xFF,
-                                           (ip >> 16) & 0xFF, (ip >> 8) & 0xFF,
-                                           ip & 0xFF, port));
-    t.set("serverIndex", index);
-
+    const server_browser::server &server = row->item;
+    t.set("address", server.address);
+    t.set("name", server.name);
+    t.set("description", server.description);
+    t.set("map", row->map_name);
+    t.set("gametype", row->gametype_name);
+    t.set("mod", server.mod);
+    t.set("zombies", server.kind == server_browser::game_kind::zombies);
+    t.set("players", server.players);
+    t.set("bots", server.bots);
+    t.set("maxPlayers", server.max_players);
+    t.set("ping", server.ping);
+    t.set("round", server.round);
+    t.set("online", server.online);
+    t.set("password", server.password);
+    t.set("hardcore", server.hardcore);
+    t.set("dedicated", server.dedicated);
+    t.set("favorite", row->favorite);
     return t;
+  });
+}
+
+luaReturnCount_e holdserverorder(lua_State *luaVM) {
+  return call(luaVM, [](const bool hold) { server_browser::hold_order(hold); });
+}
+
+luaReturnCount_e setservertab(lua_State *luaVM) {
+  return call(luaVM, [](const int tab) {
+    if (tab >= 0 && tab < static_cast<int>(server_browser::tab::count)) {
+      server_browser::set_tab(static_cast<server_browser::tab>(tab));
+    }
+  });
+}
+
+luaReturnCount_e setserversearch(lua_State *luaVM) {
+  return call(luaVM, [](const std::string &search) {
+    server_browser::set_search(search);
+  });
+}
+
+luaReturnCount_e sortservers(lua_State *luaVM) {
+  return call(luaVM, [](const int column) {
+    if (column >= 0 &&
+        column < static_cast<int>(server_browser::column::count)) {
+      server_browser::sort_by(static_cast<server_browser::column>(column));
+    }
+  });
+}
+
+luaReturnCount_e resetserverfilters(lua_State *luaVM) {
+  return call(luaVM, [] { server_browser::set_filters({}); });
+}
+
+// For the filters with a fixed set of values, by number
+luaReturnCount_e setserverfilter(lua_State *luaVM) {
+  return call(luaVM, [](const std::string &name, const int value) {
+    server_browser::filters filters = server_browser::get_status().filter;
+    const auto choose = [value]<typename T>(T &filter) {
+      if (value >= 0 && value < static_cast<int>(T::count)) {
+        filter = static_cast<T>(value);
+      }
+    };
+    if (name == "players") {
+      choose(filters.players);
+    } else if (name == "ping") {
+      filters.max_ping = value;
+    } else if (name == "password") {
+      choose(filters.password);
+    } else if (name == "hardcore") {
+      choose(filters.hardcore);
+    } else if (name == "dedicated") {
+      choose(filters.dedicated);
+    }
+    server_browser::set_filters(filters);
+  });
+}
+
+// For the filters that depend on what the servers are running
+std::optional<server_browser::facet> to_facet(const std::string &name) {
+  using server_browser::facet;
+  return name == "gametype" ? std::optional(facet::gametype)
+         : name == "map"    ? std::optional(facet::map)
+         : name == "mod"    ? std::optional(facet::mod)
+                            : std::nullopt;
+}
+
+luaReturnCount_e getserveroptions(lua_State *luaVM) {
+  return call(luaVM, [](const std::string &name) -> table {
+    table result = table();
+    if (const auto facet = to_facet(name)) {
+      int index = 1;
+      for (const auto &option : server_browser::get_options(*facet)) {
+        table t = table();
+        t.set("value", option.value);
+        t.set("label", option.label);
+        t.set("servers", option.servers);
+        result.set(index++, t);
+      }
+    }
+    return result;
+  });
+}
+
+luaReturnCount_e setserveroption(lua_State *luaVM) {
+  return call(luaVM, [](const std::string &name, const std::string &value) {
+    const auto facet = to_facet(name);
+    if (!facet) {
+      return;
+    }
+    server_browser::filters filters = server_browser::get_status().filter;
+    (*facet == server_browser::facet::gametype ? filters.gametype
+     : *facet == server_browser::facet::map    ? filters.map
+                                               : filters.mod) = value;
+    server_browser::set_filters(filters);
+  });
+}
+
+luaReturnCount_e togglefavoriteserver(lua_State *luaVM) {
+  return call(luaVM, [](const std::string &address) {
+    server_browser::toggle_favorite(address);
+  });
+}
+
+luaReturnCount_e addrecentserver(lua_State *luaVM) {
+  return call(luaVM, [](const std::string &address) {
+    server_browser::add_recent(address);
+  });
+}
+
+luaReturnCount_e getunnamedservers(lua_State *luaVM) {
+  return call(luaVM, []() -> table {
+    const auto to_table = [](const std::vector<std::string> &values) {
+      table t = table();
+      int index = 1;
+      for (const std::string &value : values) {
+        t.set(index++, value);
+      }
+      return t;
+    };
+    const server_browser::unnamed unnamed = server_browser::get_unnamed();
+    table t = table();
+    t.set("maps", to_table(unnamed.maps));
+    t.set("gametypes", to_table(unnamed.gametypes));
+    return t;
+  });
+}
+
+luaReturnCount_e nameservermap(lua_State *luaVM) {
+  return call(luaVM, [](const std::string &map, const std::string &name) {
+    server_browser::set_map_name(map, name);
+  });
+}
+
+luaReturnCount_e nameservergametype(lua_State *luaVM) {
+  return call(luaVM, [](const std::string &gametype, const std::string &name) {
+    server_browser::set_gametype_name(gametype, name);
+  });
+}
+
+luaReturnCount_e getserverplayers(lua_State *luaVM) {
+  return call(luaVM, [](const std::string &mode) -> int {
+    using server_browser::game_kind;
+    return server_browser::count_players(
+        mode == "mp"   ? std::optional(game_kind::multiplayer)
+        : mode == "zm" ? std::optional(game_kind::zombies)
+        : mode == "cp" ? std::optional(game_kind::campaign)
+                       : std::nullopt);
   });
 }
 
@@ -835,14 +966,29 @@ public:
                                   getclientoverridename>(),
         lua_state::luaL_LoggedReg<"game", "getclientoverridetag",
                                   getclientoverridetag>(),
-        lua_state::luaL_LoggedReg<"game", "getrawservercount",
-                                  getrawservercount>(),
-        lua_state::luaL_LoggedReg<"game", "isserverlistrefreshing",
-                                  isserverlistrefreshing>(),
-        lua_state::luaL_LoggedReg<"game", "getrawserverinfo",
-                                  getrawserverinfo>(),
-        lua_state::luaL_LoggedReg<"game", "addrawserverfavorite",
-                                  addrawserverfavorite>(),
+        lua_state::luaL_LoggedReg<"game", "refreshservers", refreshservers>(),
+        lua_state::luaL_LoggedReg<"game", "getserverstatus", getserverstatus>(),
+        lua_state::luaL_LoggedReg<"game", "getserverrow", getserverrow>(),
+        lua_state::luaL_LoggedReg<"game", "holdserverorder", holdserverorder>(),
+        lua_state::luaL_LoggedReg<"game", "setservertab", setservertab>(),
+        lua_state::luaL_LoggedReg<"game", "setserversearch", setserversearch>(),
+        lua_state::luaL_LoggedReg<"game", "sortservers", sortservers>(),
+        lua_state::luaL_LoggedReg<"game", "resetserverfilters",
+                                  resetserverfilters>(),
+        lua_state::luaL_LoggedReg<"game", "setserverfilter", setserverfilter>(),
+        lua_state::luaL_LoggedReg<"game", "getserveroptions",
+                                  getserveroptions>(),
+        lua_state::luaL_LoggedReg<"game", "setserveroption", setserveroption>(),
+        lua_state::luaL_LoggedReg<"game", "togglefavoriteserver",
+                                  togglefavoriteserver>(),
+        lua_state::luaL_LoggedReg<"game", "addrecentserver", addrecentserver>(),
+        lua_state::luaL_LoggedReg<"game", "getunnamedservers",
+                                  getunnamedservers>(),
+        lua_state::luaL_LoggedReg<"game", "nameservermap", nameservermap>(),
+        lua_state::luaL_LoggedReg<"game", "nameservergametype",
+                                  nameservergametype>(),
+        lua_state::luaL_LoggedReg<"game", "getserverplayers",
+                                  getserverplayers>(),
         lua_state::luaL_LoggedReg<"game", "getvoiceinputdevices",
                                   getvoiceinputdevices>(),
         lua_state::luaL_LoggedReg<"game", "getgpupreference",

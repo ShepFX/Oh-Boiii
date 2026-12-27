@@ -79,8 +79,13 @@ std::optional<float> parse_scale(const std::string &value) {
 
 bool direct_connect = false;
 
+// A single lost packet shouldn't make a server look offline
+constexpr int32_t MAX_QUERY_ATTEMPTS = 2;
+
 struct server_query {
   bool sent{false};
+  int32_t attempts{};
+  bool during_match{false};
   game::net::netadr_t host{};
   std::string challenge;
   query_callback callback;
@@ -346,15 +351,19 @@ void with_party_lobby(const std::function<void()> &callback) {
 // A map restart or rotation keeps players connected, so the XP scales they got
 // when joining can be out of date
 void refresh_server_xp_scales(const game::net::netadr_t &server) {
-  query_server(server, [](const bool success, const game::net::netadr_t &,
-                          const utils::info_string &info, uint32_t) {
-    if (!success) {
-      return;
-    }
-    std::scoped_lock lock(hostname_mutex);
-    cached_server_xp_scale = parse_scale(info.get("xpscale"));
-    cached_server_gun_xp_scale = parse_scale(info.get("gunxpscale"));
-  });
+  query_server(
+      server,
+      [](const bool success, const game::net::netadr_t &host,
+         const utils::info_string &info, uint32_t) {
+        if (!success ||
+            !network::are_addresses_equal(get_connected_server(), host)) {
+          return;
+        }
+        std::scoped_lock lock(hostname_mutex);
+        cached_server_xp_scale = parse_scale(info.get("xpscale"));
+        cached_server_gun_xp_scale = parse_scale(info.get("gunxpscale"));
+      },
+      true);
 }
 
 void update_server_lobby() {
@@ -621,6 +630,12 @@ void handle_connect_query_response(const bool success,
   const std::string playmode = info.get("playmode");
   const game::eModes mode =
       static_cast<game::eModes>(std::atoi(playmode.data()));
+  if (!game::validate(mode)) {
+    const char *msg = "Invalid game mode.";
+    printf("Connect failed: %s\n", msg);
+    toast::show("Connect failed", msg, "t7_icon_connect_overlays");
+    return;
+  }
   // const game::XUID xuid = strtoull(info.get("xuid").data(), nullptr, 16);
 
   const std::string addr_str = target.toString();
@@ -748,8 +763,20 @@ void connect_stub(const char *address) {
   }
 }
 
+struct lan_search {
+  std::string challenge;
+  std::chrono::high_resolution_clock::time_point started;
+  query_callback callback;
+};
+
+utils::concurrency::container<lan_search> &get_lan_search() {
+  static utils::concurrency::container<lan_search> search;
+  return search;
+}
+
 void send_server_query(server_query &query) {
   query.sent = true;
+  ++query.attempts;
   query.query_time = std::chrono::high_resolution_clock::now();
   query.challenge = utils::cryptography::random::get_challenge();
 
@@ -785,58 +812,94 @@ void handle_info_response(const game::net::netadr_t &target,
         std::chrono::duration_cast<std::chrono::milliseconds>(ping).count();
 
     query.callback(true, query.host, info, static_cast<uint32_t>(ping_ms));
+    return;
+  }
+
+  const lan_search search = get_lan_search().copy();
+  if (search.callback && search.challenge == info.get("challenge")) {
+    const auto ping = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::high_resolution_clock::now() - search.started);
+    search.callback(true, target, info, static_cast<uint32_t>(ping.count()));
   }
 }
 
 void cleanup_queried_servers() {
   std::vector<server_query> removed_queries{};
 
-  if (game::com::Com_IsRunningUILevel()) {
-    get_server_queries().access([&](std::vector<server_query> &server_queries) {
-      size_t sent_queries = 0;
+  // Most queries are for the menus, so they wait while a match is running
+  const bool in_menus = game::com::Com_IsRunningUILevel();
+  get_server_queries().access([&](std::vector<server_query> &server_queries) {
+    size_t sent_queries = 0;
 
-      const std::chrono::high_resolution_clock::time_point now =
-          std::chrono::high_resolution_clock::now();
-      for (std::vector<server_query>::iterator i = server_queries.begin();
-           i != server_queries.end();) {
-        if (!i->sent) {
-          if (++sent_queries < 40) {
-            send_server_query(*i);
-          }
-
-          ++i;
-          continue;
-        }
-
-        if ((now - i->query_time) < 1s) {
-          ++i;
-          continue;
-        }
-
-        removed_queries.emplace_back(std::move(*i));
-        i = server_queries.erase(i);
+    const std::chrono::high_resolution_clock::time_point now =
+        std::chrono::high_resolution_clock::now();
+    for (std::vector<server_query>::iterator i = server_queries.begin();
+         i != server_queries.end();) {
+      if (!in_menus && !i->during_match) {
+        ++i;
+        continue;
       }
-    });
 
-    const utils::info_string empty{};
-    for (const server_query &query : removed_queries) {
-      query.callback(false, query.host, empty, 0);
+      if (!i->sent) {
+        if (++sent_queries < 40) {
+          send_server_query(*i);
+        }
+
+        ++i;
+        continue;
+      }
+
+      if ((now - i->query_time) < 1s) {
+        ++i;
+        continue;
+      }
+
+      if (i->attempts < MAX_QUERY_ATTEMPTS) {
+        i->sent = false;
+        ++i;
+        continue;
+      }
+
+      removed_queries.emplace_back(std::move(*i));
+      i = server_queries.erase(i);
     }
+  });
+
+  const utils::info_string empty{};
+  for (const server_query &query : removed_queries) {
+    query.callback(false, query.host, empty, 0);
   }
 }
 } // namespace
 
 void connect(const game::net::netadr_t &target) { connect_finish(target); }
 
-void query_server(const game::net::netadr_t &host, query_callback callback) {
+void query_server(const game::net::netadr_t &host, query_callback callback,
+                  const bool during_match) {
   server_query query{};
   query.sent = false;
+  query.during_match = during_match;
   query.host = host;
   query.callback = std::move(callback);
 
   get_server_queries().access([&](std::vector<server_query> &server_queries) {
     server_queries.emplace_back(std::move(query));
   });
+}
+
+void find_lan_servers(query_callback callback) {
+  // A server whose port is taken moves on to the next ones
+  constexpr uint16_t FIRST_PORT = 27017;
+  constexpr uint16_t PORT_COUNT = 10;
+
+  lan_search search{.challenge = utils::cryptography::random::get_challenge(),
+                    .started = std::chrono::high_resolution_clock::now(),
+                    .callback = std::move(callback)};
+  get_lan_search().access([&](lan_search &current) { current = search; });
+  for (uint16_t i = 0; i < PORT_COUNT; ++i) {
+    network::send(network::address_from_ip(INADDR_BROADCAST, FIRST_PORT + i),
+                  "getInfo", search.challenge);
+  }
 }
 
 game::net::netadr_t
@@ -937,6 +1000,7 @@ struct component final : client_component {
 
   void pre_destroy() override {
     get_server_queries().access([](std::vector<server_query> &s) { s = {}; });
+    get_lan_search().access([](lan_search &s) { s = {}; });
   }
 };
 } // namespace party

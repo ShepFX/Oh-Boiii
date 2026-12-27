@@ -97,20 +97,20 @@ public:
     }
     if (new_phase) {
       this->phase_ = progress.phase;
-      this->last_bytes_ = progress.bytes_done;
+      this->last_bytes_ = progress.bytes_received;
       this->speed_ = 0.0;
     } else {
       const double seconds =
           std::chrono::duration<double>(now - this->last_update_).count();
       const double current =
-          static_cast<double>(progress.bytes_done - this->last_bytes_) /
+          static_cast<double>(progress.bytes_received - this->last_bytes_) /
           seconds;
       // Settles in about two seconds however often this is called
       const double weight = 1.0 - std::exp(-seconds / 2.0);
       this->speed_ = this->speed_ == 0.0
                          ? current
                          : this->speed_ + weight * (current - this->speed_);
-      this->last_bytes_ = progress.bytes_done;
+      this->last_bytes_ = progress.bytes_received;
     }
     this->last_update_ = now;
 

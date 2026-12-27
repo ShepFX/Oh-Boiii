@@ -4,16 +4,28 @@
 
 #include <unordered_set>
 namespace server_list {
-std::vector<game::net::netadr_t> &get_master_servers();
+std::vector<game::net::netadr_t> get_master_servers();
+
+// Notes that a list has answered, and says whether all of them now have. One
+// list not knowing a player or party doesn't mean another doesn't
+bool answered_by_every_master(std::vector<game::net::netadr_t> &answered,
+                              const game::net::netadr_t &master);
 
 using callback =
     std::function<void(bool, const std::unordered_set<game::net::netadr_t> &)>;
-void request_servers(callback callback);
+using progress_callback =
+    std::function<void(const std::unordered_set<game::net::netadr_t> &)>;
+// on_progress gets the servers it hasn't had yet as each reply arrives, and
+// callback gets all of them at the end
+void request_servers(callback callback, progress_callback on_progress = {});
 
 void add_favorite_server(game::net::netadr_t addr);
 void remove_favorite_server(game::net::netadr_t addr);
 using server_list = std::unordered_set<game::net::netadr_t>;
 utils::concurrency::container<server_list> &get_favorite_servers();
+
+// Those added with lan_add
+std::vector<game::net::netadr_t> get_lan_servers();
 
 void add_recent_server(game::net::netadr_t addr);
 void remove_recent_server(game::net::netadr_t addr);

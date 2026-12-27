@@ -7,12 +7,33 @@
 #include <utils/hook.hpp>
 #include <utils/thread.hpp>
 
+#include <list>
+
 namespace scheduler {
+
+namespace {
+// The game doesn't expect our exceptions, so one leaving a task would crash it
+// Returns false if the callback failed
+template <typename Callback>
+bool run_guarded(const Callback &callback, const bool log = true) {
+  try {
+    callback();
+    return true;
+  } catch (const std::exception &e) {
+    if (log) {
+      fprintf(stderr, "[Scheduler] A task failed: %s\n", e.what());
+      fflush(stderr);
+    }
+    return false;
+  }
+}
+} // namespace
 
 struct task {
   conditionalSchedulerCallback_t handler;
   std::chrono::milliseconds interval{};
   std::chrono::high_resolution_clock::time_point last_call;
+  bool running{};
 
   task() = default;
   ~task() = default;
@@ -22,7 +43,9 @@ struct task {
   task &operator=(task &&) noexcept = default;
 };
 
-using task_list = std::vector<task>;
+// A task can run the game's frame, and with it these tasks, again. So adding or
+// removing one must not move the others.
+using task_list = std::list<task>;
 
 class task_pipeline {
 public:
@@ -42,12 +65,16 @@ public:
         const std::chrono::high_resolution_clock::duration diff =
             now - i->last_call;
 
-        if (diff < i->interval) {
+        if (i->running || diff < i->interval) {
           ++i;
         } else {
           i->last_call = now;
 
-          const bool res = i->handler();
+          // A task that fails ends here, or it would fail again every frame
+          bool res = COND_END;
+          i->running = true;
+          run_guarded([&] { res = i->handler(); });
+          i->running = false;
           if (res == COND_END) {
             i = tasks.erase(i);
           } else {
@@ -76,6 +103,7 @@ private:
 static task_pipeline pipelines[+pipeline::count];
 static std::atomic_bool kill = false;
 static std::thread async_thread;
+static std::thread slow_thread;
 
 namespace {
 utils::hook::detour r_end_frame_hook;
@@ -118,8 +146,9 @@ void schedule(const conditionalSchedulerCallback_t &callback, pipeline type,
 void loop(const schedulerCallback_t &callback, const pipeline type,
           const std::chrono::milliseconds delay) {
   schedule(
-      [callback]() {
-        callback();
+      [callback, logged = false]() mutable {
+        // Logged once, as it may well fail every time
+        logged |= !run_guarded(callback, !logged);
         return COND_CONTINUE;
       },
       type, delay);
@@ -141,12 +170,16 @@ struct component final : generic_component {
   DEFINE_COMPONENT_NAME("scheduler");
 
   void post_load() override {
-    async_thread = utils::thread::create_named_thread("Async Scheduler", []() {
+    const auto run = [](const pipeline type) {
       while (!kill.load(std::memory_order_acquire)) {
-        execute(pipeline::async);
+        execute(type);
         std::this_thread::sleep_for(10ms);
       }
-    });
+    };
+    async_thread = utils::thread::create_named_thread(
+        "Async Scheduler", [run] { run(pipeline::async); });
+    slow_thread = utils::thread::create_named_thread(
+        "Slow Scheduler", [run] { run(pipeline::slow); });
   }
 
   void post_unpack() override {
@@ -164,6 +197,9 @@ struct component final : generic_component {
     kill.store(true, std::memory_order_release);
     if (async_thread.joinable()) {
       async_thread.join();
+    }
+    if (slow_thread.joinable()) {
+      slow_thread.join();
     }
   }
 };

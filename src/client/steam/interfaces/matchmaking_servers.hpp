@@ -92,7 +92,15 @@ public:
   virtual void CancelServerQuery(int hServerQuery);
 };
 
-int get_raw_internet_server_count();
-gameserveritem_t *get_raw_internet_server_item(int index);
-bool is_server_list_refreshing();
+struct friend_server {
+  // Belongs to nobody when they can't be joined, see friends.hpp
+  std::string address;
+  std::string name;
+  std::string status;
+  bool joinable{};
+};
+
+using friend_servers_callback =
+    std::function<void(const std::vector<friend_server> &)>;
+void request_friend_servers(friend_servers_callback callback);
 } // namespace steam
