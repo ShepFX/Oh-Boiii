@@ -322,9 +322,9 @@ friends! 😎
 
 ### Server Lists
 
-Servers register with every list in use, and the server browser shows the servers
-from all of them. By default those are Oh-Boiii's own list and the ones shared
-with boiii-free. To use others, put one `host:port` per line in
+Servers register with every list in use, and the server browser shows the
+servers from all of them. By default those are Oh-Boiii's own list and the ones
+shared with boiii-free. To use others, put one `host:port` per line in
 `boiii_players/user/master_servers.txt`. That file replaces the defaults. Set
 `sv_lanOnly 1` to keep a server off the lists.
 
