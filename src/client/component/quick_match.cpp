@@ -19,8 +19,14 @@ namespace quick_match {
 namespace {
 struct candidate {
   game::net::netadr_t address{};
+  bool has_players{};
   uint32_t ping{};
 };
+
+// An empty server is only worth joining when nobody is playing anywhere else
+bool is_better(const candidate &a, const candidate &b) {
+  return a.has_players != b.has_players ? a.has_players : a.ping < b.ping;
+}
 
 struct filter {
   game::eModes mode{};
@@ -113,9 +119,10 @@ void handle_response(const bool success, const game::net::netadr_t &host,
         (!s->wanted.hardcore ||
          (to_int(info.get("hc")) != 0) == *s->wanted.hardcore);
     s->mode_found |= mode_matches;
+    const candidate found{host, players > 0, ping};
     if (mode_matches && free_slots >= s->party_size &&
-        (!s->best || ping < s->best->ping)) {
-      s->best = candidate{host, ping};
+        (!s->best || is_better(found, *s->best))) {
+      s->best = found;
     }
     done = --s->pending == 0;
   });

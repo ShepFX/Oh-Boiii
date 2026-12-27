@@ -129,7 +129,6 @@ then
 end
 
 local enableLobbyMapVote = true -- toggle map vote in public lobby
-local enableLargeServerBrowserButton = true -- toggle large server browser button
 
 require("datasources_start_menu_tabs")
 require("datasources_change_map_categories")
@@ -246,15 +245,6 @@ CoD.LobbyButtons.GameSettingsFlyoutMP = {
   customId = "btnGameSettingsFlyoutMPCustom",
 }
 
-CoD.LobbyButtons.SERVER_BROWSER = {
-  stringRef = "MENU_SERVER_BROWSER_CAPS",
-  action = function(self, element, controller, param, menu)
-    SetPerControllerTableProperty(controller, "disableGameSettingsOptions", true)
-    OpenPopup(menu, "LobbyServerBrowserOnline", controller)
-  end,
-  customId = "btnDedicated",
-}
-
 local shouldShowMapVote = enableLobbyMapVote
 local lobbyMapVote = function(lobbyMapVoteIsEnabled)
   if lobbyMapVoteIsEnabled == true then
@@ -369,9 +359,6 @@ local addCustomButtons = function(controller, menuId, buttonTable, isLeader)
       utils.GetButtonIndex(buttonTable, CoD.LobbyButtons.MP_FIND_MATCH)
     )
     shouldShowMapVote = enableLobbyMapVote
-    if enableLargeServerBrowserButton then
-      utils.AddLargeButton(controller, buttonTable, CoD.LobbyButtons.SERVER_BROWSER, 1)
-    end
   elseif menuId == LobbyData.UITargets.UI_MPLOBBYONLINEPUBLICGAME.id and Engine.DvarBool(nil, "quickmatch_active") then
     for i = #buttonTable, 1, -1 do
       table.remove(buttonTable, i)
@@ -408,7 +395,6 @@ local addCustomButtons = function(controller, menuId, buttonTable, isLeader)
     utils.AddLargeButton(controller, buttonTable, CoD.LobbyButtons.THEATER_ZM)
 
     utils.RemoveSpaces(buttonTable)
-    utils.AddSpacer(buttonTable, utils.GetButtonIndex(buttonTable, CoD.LobbyButtons.SERVER_BROWSER))
     local bgbIndex = utils.GetButtonIndex(buttonTable, CoD.LobbyButtons.ZM_BUBBLEGUM_BUFFS)
     if bgbIndex ~= nil then
       utils.AddSpacer(buttonTable, bgbIndex - 1)
