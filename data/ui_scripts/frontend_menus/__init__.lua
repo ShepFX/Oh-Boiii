@@ -25,7 +25,7 @@ local function addWorkshopButton(controller, menuId, buttonTable)
 end
 
 local quickSettingsButton = {
-  stringRef = "^8" .. Engine.Localize("BOIII SETTINGS"),
+  stringRef = "^8" .. Engine.Localize("OH-BOIII SETTINGS"),
   action = function(self, element, controller, param, menu)
     SetPerControllerTableProperty(controller, "disableGameSettingsOptions", true)
     OpenPopup(menu, "BoiiiQuickSettingsMenu", controller)
