@@ -6,6 +6,10 @@
 
 #include <game/utils.hpp>
 
+#include "game_event.hpp"
+#include "game_log.hpp"
+#include "sv.hpp"
+
 #include <utils/hook.hpp>
 #include <utils/io.hpp>
 #include <utils/string.hpp>
@@ -65,11 +69,72 @@ void g_log_printf_stub(const char *fmt, ...) {
                         true);
 }
 
+// Tools split a line on semicolons, and act on chat commands they read in the
+// log. So a player's text must not be able to end its field, or start a line of
+// its own that looks like it came from someone else
+std::string clean_field(const std::string_view text) {
+  std::string result;
+  for (const char c : text) {
+    if (static_cast<unsigned char>(c) >= 0x20) {
+      result += c == ';' ? ',' : c;
+    }
+  }
+  return result;
+}
+
+// The game logs the name with the clan tag, and team messages as if everyone
+// could read them
+void log_chat([[maybe_unused]] const char *fmt, const int32_t mode,
+              const uint64_t xuid, const game::ClientNum_t client_num,
+              const char *name, const char *text) {
+  constexpr int32_t TEAM_CHAT = 1;
+
+  const game::sv::client_s *client = sv::get_client(client_num);
+
+  game::G_LogPrintf("%s;%d;%s;%d;%s;%s\n",
+                    mode == TEAM_CHAT ? "chatteam" : "chat", mode,
+                    client ? get_player_id(*client, client_num).c_str()
+                           : utils::string::va("%llx", xuid),
+                    static_cast<int32_t>(client_num),
+                    client ? get_player_name(*client).c_str() : name,
+                    clean_field(text).c_str());
+}
+
+// The game writes "map x; gametype y;", which tools don't see as the start of a
+// match because of the semicolons. This is how other Call of Duty games log it
+int32_t format_init_game(char *buffer, const int32_t size,
+                         [[maybe_unused]] const char *fmt, const char *map,
+                         const char *gametype) {
+  return _snprintf_s(buffer, size, _TRUNCATE,
+                     "InitGame: \\mapname\\%s\\g_gametype\\%s\n", map,
+                     gametype);
+}
+
+// The game only prints this to the console, but admin tools read the end of a
+// match from the log
+void log_shutdown_game() { game::G_LogPrintf("ShutdownGame:\n"); }
+
 game::EngineDependentDvar register_g_log_stub() {
   return game::register_dvar_string("g_log", "games_mp.log",
                                     game::dvarFlags_e::NONE, "Log file path");
 }
 } // namespace
+
+std::string get_player_id(const game::sv::client_s &client,
+                          const game::ClientNum_t client_num) {
+  // Bots all share this range, and only the last byte tells them apart
+  constexpr uint64_t BOT_XUID_MASK = 0xFFFFFFFFFFFFFF00;
+
+  const uint64_t xuid = client.get_xuid();
+  if ((xuid & BOT_XUID_MASK) == BOT_XUID_MASK) {
+    return "bot" + std::to_string(static_cast<int32_t>(client_num));
+  }
+  return utils::string::va("%llx", xuid);
+}
+
+std::string get_player_name(const game::sv::client_s &client) {
+  return clean_field(client.name);
+}
 
 class component final : public server_component {
   DEFINE_COMPONENT_NAME("game_log");
@@ -85,6 +150,11 @@ public:
     // G_InitGame: because we changed the dvar g_log from a bool dvar to a
     // string dvar we need to skip a bunch of related code to force it
     utils::hook::jump(0x1402AC00E_g, 0x1402AC061_g, true);
+
+    utils::hook::call(0x1402AC095_g, format_init_game);
+    utils::hook::call(0x140298F9F_g, log_chat);
+
+    game_event::on_g_shutdown_game(log_shutdown_game);
   }
 };
 } // namespace game_log

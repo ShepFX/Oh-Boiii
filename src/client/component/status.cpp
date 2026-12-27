@@ -25,6 +25,17 @@ void print_client_xuid(const game::consoleChannel_e channel,
 
   game::com::Com_Printf(channel, label, "%12llx ", xuid);
 }
+
+// The game pads names to 17 characters, so longer ones would run into the
+// address. Admin tools can't read such a line and miss the player
+void print_client_name(const game::consoleChannel_e channel,
+                       const game::consoleLabel_e label,
+                       [[maybe_unused]] const char *fmt, const char *name) {
+  constexpr size_t NAME_COLUMN_WIDTH = 17;
+  game::com::Com_Printf(channel, label,
+                        std::strlen(name) < NAME_COLUMN_WIDTH ? "%s" : "%s ",
+                        name);
+}
 } // namespace
 
 struct component final : generic_component {
@@ -35,6 +46,9 @@ struct component final : generic_component {
     utils::hook::call(game::select(0x1421EA2E7, 0x14052C527), print_client_num);
     utils::hook::call(game::select(0x1421EA38E, 0x14052C5CE),
                       print_client_xuid);
+    if (game::is_server()) {
+      utils::hook::call(0x14052C5E5_g, print_client_name);
+    }
 
     utils::hook::copy_string(game::select(0x142FD13A0, 0x140E85A20),
                              "num score ping xuid             name             "

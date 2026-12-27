@@ -280,6 +280,10 @@ and overall preferred approach.
 7. **Ban players** with `hwban`. Servers ask players for a scrambled hardware ID
    for this by default, see [Bans](docs/hardware-bans.md)
 
+### Admin Tools
+
+IW4MAdmin works with its own BOIII Parser. See [IW4MAdmin](docs/iw4madmin.md).
+
 ### Connection
 
 **Option 1: Server Browser**
