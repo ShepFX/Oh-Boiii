@@ -349,7 +349,7 @@ end
 
 local function joinPlayer(hex)
   local player = hex and game.getsocialplayer(hex)
-  if not player or not player.friend then
+  if not player or not (player.friend or player.invited) then
     return false
   end
   game.connectsocialfriend(hex)
