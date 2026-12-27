@@ -283,9 +283,18 @@ local function newButton(left, right, top, bottom, onHover, onClick)
   return button
 end
 
--- The background and the bars around the focused row
-local function newRow(class, menu, controller, width, height)
+local function addRowWidget(row, widget)
+  row:addElement(widget)
+  table.insert(row.widgets, widget)
+  return widget
+end
+
+-- A row's background, what addContents puts on it, and the bars around the
+-- focused one. The bars go last, because the game doesn't draw what comes after
+-- them in a row while they are hidden.
+local function newRow(class, menu, controller, width, height, addContents)
   local row = LUI.UIElement.new()
+  row:setUseStencil(false)
   row:setClass(class)
   row.soundSet = "default"
   row:setLeftRight(true, false, 0, width)
@@ -297,14 +306,16 @@ local function newRow(class, menu, controller, width, height)
   local background = newImage(0, width, 0, height, { 0.2, 0.2, 0.2 }, 0.8)
   row:addElement(background)
 
+  row.widgets = {}
+  addContents(row)
+
   local bars = {}
   for _, top in ipairs({ -2, height - 2 }) do
     local bar = CoD.FE_FocusBarContainer.new(menu, controller)
     bar:setLeftRight(true, false, -2, width + 2)
     bar:setTopBottom(true, false, top, top + 4)
     bar:setAlpha(0)
-    row:addElement(bar)
-    table.insert(bars, bar)
+    table.insert(bars, addRowWidget(row, bar))
   end
 
   local function look(shade, barAlpha)
@@ -324,26 +335,15 @@ local function newRow(class, menu, controller, width, height)
     DefaultState = { DefaultClip = look(0.2, 0), Focus = look(0.28, 1), Over = look(0.36, 0) },
   }
 
-  row.children = bars
   LUI.OverrideFunction_CallOriginalSecond(row, "close", function(element)
-    for _, child in ipairs(element.children) do
-      child:close()
+    for _, widget in ipairs(element.widgets) do
+      widget:close()
     end
   end)
   return row
 end
 
-local function addRowWidget(row, widget)
-  row:addElement(widget)
-  table.insert(row.children, widget)
-  return widget
-end
-
-CoD.ServerBrowserMenuRow = InheritFrom(LUI.UIElement)
-CoD.ServerBrowserMenuRow.new = function(menu, controller)
-  local row = newRow(CoD.ServerBrowserMenuRow, menu, controller, LIST_WIDTH, 22)
-  row.id = "ServerBrowserMenuRow"
-
+local function addServerColumns(row, menu, controller)
   local favorite = addRowWidget(row, newImage(0, 4, 0, 22, ORANGE, 0))
   onValue(row, favorite, "favorite", function(value)
     favorite:setAlpha(value)
@@ -373,6 +373,14 @@ CoD.ServerBrowserMenuRow.new = function(menu, controller)
       end)
     end
   end
+end
+
+CoD.ServerBrowserMenuRow = InheritFrom(LUI.UIElement)
+CoD.ServerBrowserMenuRow.new = function(menu, controller)
+  local row = newRow(CoD.ServerBrowserMenuRow, menu, controller, LIST_WIDTH, 22, function(row)
+    addServerColumns(row, menu, controller)
+  end)
+  row.id = "ServerBrowserMenuRow"
 
   -- The first click picks a server, the second joins it
   row:registerEventHandler("leftmousedown", function()
@@ -383,11 +391,7 @@ CoD.ServerBrowserMenuRow.new = function(menu, controller)
   return row
 end
 
-CoD.ServerBrowserMenuFilter = InheritFrom(LUI.UIElement)
-CoD.ServerBrowserMenuFilter.new = function(menu, controller)
-  local row = newRow(CoD.ServerBrowserMenuFilter, menu, controller, PANEL_WIDTH, 28)
-  row.id = "ServerBrowserMenuFilter"
-
+local function addFilterTexts(row)
   local label = addRowWidget(row, newText(10, 220, 5, 18, TEXT_FONT, GREY))
   local value = addRowWidget(row, newText(110, PANEL_WIDTH - 10, 5, 18, TEXT_FONT, WHITE, "right"))
   onValue(row, label, "label", function(text)
@@ -400,6 +404,12 @@ CoD.ServerBrowserMenuFilter.new = function(menu, controller)
     local color = active == 1 and ORANGE or WHITE
     value:setRGB(color[1], color[2], color[3])
   end)
+end
+
+CoD.ServerBrowserMenuFilter = InheritFrom(LUI.UIElement)
+CoD.ServerBrowserMenuFilter.new = function(menu, controller)
+  local row = newRow(CoD.ServerBrowserMenuFilter, menu, controller, PANEL_WIDTH, 28, addFilterTexts)
+  row.id = "ServerBrowserMenuFilter"
 
   row:registerEventHandler("leftmouseup", function()
     menu.useFilter(row)
@@ -657,6 +667,21 @@ local function addServers(menu, controller)
   end
 end
 
+-- The prompts at the bottom follow the list that has focus
+local function updatePromptsOnFocus(menu, controller, list)
+  list:registerEventHandler("gain_focus", function(element, event)
+    local result
+    if element.gainFocus then
+      result = element:gainFocus(event)
+    elseif element.super.gainFocus then
+      result = element.super:gainFocus(event)
+    end
+    CoD.Menu.UpdateButtonShownState(element, menu, controller, Enum.LUIButton.LUI_KEY_XBA_PSCROSS)
+    CoD.Menu.UpdateButtonShownState(element, menu, controller, Enum.LUIButton.LUI_KEY_XBY_PSTRIANGLE)
+    return result
+  end)
+end
+
 local function addButtons(menu, controller)
   local function add(element, button, key, label, action)
     menu:AddButtonCallbackFunction(element, controller, Enum.LUIButton[button], key, function(focused)
@@ -688,6 +713,8 @@ local function addButtons(menu, controller)
       menu.update()
     end
   end)
+  -- Takes the favorite prompt away again while the filters have focus
+  add(menu.Filters, "LUI_KEY_XBY_PSTRIANGLE", "F", "", function() end)
   add(menu, "LUI_KEY_START", "S", "SEARCH", menu.openSearch)
   add(menu, "LUI_KEY_LB", nil, "", function()
     menu.openTab((status.tab - 1) % #TABS)
@@ -695,6 +722,9 @@ local function addButtons(menu, controller)
   add(menu, "LUI_KEY_RB", nil, "", function()
     menu.openTab((status.tab + 1) % #TABS)
   end)
+
+  updatePromptsOnFocus(menu, controller, menu.Servers)
+  updatePromptsOnFocus(menu, controller, menu.Filters)
 end
 
 local function addUpdates(menu)
