@@ -210,7 +210,7 @@ std::optional<std::string> post_data(const std::string_view &url,
 int get_data_stream(const std::string_view &url, const headers &headers,
                     const std::function<void(size_t, size_t)> &progress_cb,
                     const std::function<void(const char *, size_t)> &write_cb,
-                    const uint32_t retries) {
+                    const uint32_t retries, const uint32_t stall_timeout_sec) {
   CURL *curl = curl_easy_init();
   if (!curl) {
     return CURLE_FAILED_INIT;
@@ -239,7 +239,14 @@ int get_data_stream(const std::string_view &url, const headers &headers,
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
   curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING,
                    PREFERRED_ACCEPT_ENCODING_HEADER);
+  if (stall_timeout_sec > 0) {
+    const long timeout = static_cast<long>(stall_timeout_sec);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, timeout);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, timeout);
+  }
 
+  CURLcode code = CURLE_OPERATION_TIMEDOUT;
   for (auto i = 0u; i < retries + 1; ++i) {
     stream_progress_helper progress_helper{};
     progress_helper.callback = &progress_cb;
@@ -253,7 +260,7 @@ int get_data_stream(const std::string_view &url, const headers &headers,
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progress_helper);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 
-    const CURLcode code = curl_easy_perform(curl);
+    code = curl_easy_perform(curl);
 
     if (code == CURLE_OK) {
       long http_code = 0;
@@ -277,7 +284,7 @@ int get_data_stream(const std::string_view &url, const headers &headers,
     }
   }
 
-  return CURLE_OPERATION_TIMEDOUT;
+  return code;
 }
 
 std::future<std::optional<std::string>>

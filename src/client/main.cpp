@@ -126,6 +126,9 @@ constexpr const char BACKUP_SUPPORTED_CLIENT_PATCH_URL[] =
 constexpr const char SUPPORTED_CLIENT_PATCH_SHA1[] =
     "9D03F81086112113BFB1DD22B8538B9398AC3B9B";
 
+// archive.org can take a while to start sending
+constexpr std::chrono::seconds CLIENT_PATCH_STALL_TIMEOUT = 45s;
+
 enum class client_binary_state : uint8_t {
   supported,
   incompatible,
@@ -316,13 +319,102 @@ std::string format_download_size(const size_t bytes) {
   return std::format("{} B", bytes);
 }
 
+std::string describe_download_error(const int32_t curl_code) {
+  switch (curl_code) {
+  case CURLE_COULDNT_RESOLVE_HOST:
+  case CURLE_COULDNT_CONNECT:
+    return "archive.org couldn't be reached";
+  case CURLE_OPERATION_TIMEDOUT:
+    return "archive.org sent nothing for " +
+           std::to_string(CLIENT_PATCH_STALL_TIMEOUT.count()) + " seconds";
+  case CURLE_HTTP_RETURNED_ERROR:
+    return "archive.org answered with an error";
+  case CURLE_SSL_CONNECT_ERROR:
+  case CURLE_PEER_FAILED_VERIFICATION:
+    return "a secure connection to archive.org wasn't possible";
+  default:
+    return std::string("the download stopped (") +
+           curl_easy_strerror(static_cast<CURLcode>(curl_code)) + ")";
+  }
+}
+
+// Returns what went wrong, or nothing if the right file was downloaded
+std::optional<std::string>
+download_client_patch(const utils::progress_ui &progress, const char *url,
+                      const std::filesystem::path &temp_binary) {
+  std::ofstream temp_stream(temp_binary, std::ios::binary | std::ios::trunc);
+  if (!temp_stream.is_open()) {
+    throw std::runtime_error("Failed to create the temporary patch file in "
+                             "your game directory.");
+  }
+
+  progress.set_marquee(true);
+  progress.set_line(2, "Waiting for archive.org...");
+
+  std::chrono::steady_clock::time_point last_progress_update{};
+  const int32_t curl_code = utils::http::get_data_stream(
+      url, {},
+      [&](const size_t downloaded, const size_t total_size) {
+        if (progress.is_cancelled()) {
+          throw patch_install_cancelled{};
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (downloaded == 0 || now - last_progress_update < 125ms) {
+          return;
+        }
+        last_progress_update = now;
+
+        std::string status = "Downloaded " + format_download_size(downloaded);
+        if (total_size > 0) {
+          progress.set_marquee(false);
+          progress.set_progress(downloaded, total_size);
+          status += " / " + format_download_size(total_size);
+        }
+        progress.set_line(2, status);
+      },
+      [&](const char *data, const size_t size) {
+        temp_stream.write(data, static_cast<std::streamsize>(size));
+        if (!temp_stream) {
+          throw std::runtime_error(
+              "Failed while writing the downloaded BlackOps3.exe patch.");
+        }
+      },
+      0, static_cast<uint32_t>(CLIENT_PATCH_STALL_TIMEOUT.count()));
+
+  temp_stream.close();
+
+  if (progress.is_cancelled()) {
+    throw patch_install_cancelled{};
+  }
+
+  if (curl_code != CURLE_OK) {
+    return describe_download_error(curl_code);
+  }
+
+  if (!temp_stream) {
+    throw std::runtime_error(
+        "Failed while writing the downloaded BlackOps3.exe patch.");
+  }
+
+  progress.set_marquee(false);
+  progress.set_progress(1, 1);
+  progress.set_line(2, "Checking the downloaded file...");
+
+  if (!has_expected_client_patch_hash(temp_binary) ||
+      get_pe_checksum(temp_binary) != SUPPORTED_CLIENT_CHECKSUM) {
+    return "the downloaded file isn't the version Oh-Boiii needs";
+  }
+
+  return std::nullopt;
+}
+
 void install_supported_client_binary(
-    const std::string_view &url, const std::filesystem::path &client_binary,
+    const std::filesystem::path &client_binary,
     const bool allow_close_running_client_binary) {
   utils::progress_ui progress(false);
-  progress.set_title("BOIII Patch Installer");
+  progress.set_title("Oh-Boiii Patch Installer");
   progress.set_line(1, "Downloading compatible BlackOps3.exe...");
-  progress.set_line(2, "Preparing download...");
   progress.show(true);
 
   const std::filesystem::path temp_binary =
@@ -333,80 +425,22 @@ void install_supported_client_binary(
   auto cleanup_temp =
       gsl_lite::finally([&]() { utils::io::remove_file(temp_binary); });
 
-  std::ofstream temp_stream(temp_binary, std::ios::binary | std::ios::trunc);
-  if (!temp_stream.is_open()) {
-    throw std::runtime_error("Failed to create the temporary patch file in "
-                             "your game directory.");
+  std::optional<std::string> error =
+      download_client_patch(progress, SUPPORTED_CLIENT_PATCH_URL, temp_binary);
+  if (error) {
+    progress.set_line(1, "That didn't work. Trying a second link...");
+    error = download_client_patch(progress, BACKUP_SUPPORTED_CLIENT_PATCH_URL,
+                                  temp_binary);
   }
-
-  std::chrono::steady_clock::time_point last_progress_update =
-      std::chrono::steady_clock::time_point{};
-  bool has_total_size = false;
-  size_t latest_total_size = 0;
-  const int32_t curl_code = utils::http::get_data_stream(
-      url, {},
-      [&](const size_t downloaded, const size_t total_size) {
-        if (progress.is_cancelled()) {
-          throw patch_install_cancelled{};
-        }
-
-        latest_total_size = total_size;
-
-        const std::chrono::steady_clock::time_point now =
-            std::chrono::steady_clock::now();
-        if (last_progress_update == std::chrono::steady_clock::time_point{} ||
-            (now - last_progress_update) >= 125ms) {
-          if (total_size > 0) {
-            if (!has_total_size) {
-              progress.set_marquee(false);
-              has_total_size = true;
-            }
-
-            progress.set_progress(downloaded, total_size);
-            progress.set_line(2, "Downloaded " +
-                                     format_download_size(downloaded) + " / " +
-                                     format_download_size(total_size));
-          } else {
-            progress.set_line(2,
-                              "Downloaded " + format_download_size(downloaded));
-          }
-
-          last_progress_update = now;
-        }
-      },
-      [&](const char *data, const size_t size) {
-        temp_stream.write(data, static_cast<std::streamsize>(size));
-        if (!temp_stream || !temp_stream.is_open()) {
-          throw std::runtime_error(
-              "Failed while writing the downloaded BlackOps3.exe patch.");
-        }
-      });
-
-  temp_stream.flush();
-  temp_stream.close();
-
-  if (progress.is_cancelled()) {
-    throw patch_install_cancelled{};
-  }
-
-  if (curl_code != CURLE_OK) {
-    throw std::runtime_error("Failed to download the compatible BlackOps3.exe "
-                             "patch. Please try again later.");
-  }
-
-  progress.set_marquee(false);
-  progress.set_progress(latest_total_size > 0 ? latest_total_size : 1,
-                        latest_total_size > 0 ? latest_total_size : 1);
-  progress.set_line(1, "Verifying downloaded BlackOps3.exe...");
-  progress.set_line(2, temp_binary.filename().string());
-
-  const std::optional<uint32_t> downloaded_checksum =
-      get_pe_checksum(temp_binary);
-  if (!has_expected_client_patch_hash(temp_binary) || !downloaded_checksum ||
-      *downloaded_checksum != SUPPORTED_CLIENT_CHECKSUM) {
+  if (error) {
     throw std::runtime_error(
-        "The downloaded BlackOps3.exe patch did not match the BOIII-"
-        "compatible version that this build expects.");
+        "Oh-Boiii couldn't download the compatible BlackOps3.exe: " + *error +
+        ".\n\nYour own BlackOps3.exe was not changed.\n\n"
+        "Open https://archive.org in your browser. If it doesn't load, your "
+        "internet provider, VPN, firewall or antivirus is probably blocking "
+        "it, so try another network, such as a phone hotspot.\n\n"
+        "If it does load, archive.org is probably busy. Start Oh-Boiii again "
+        "in a few minutes.");
   }
 
   if (is_client_binary_process_running()) {
@@ -471,13 +505,7 @@ void ensure_compatible_client_binary(
   case client_binary_state::incompatible: {
     const bool close_running_game = is_client_binary_process_running();
     if (prompt_to_install_client_patch(state, close_running_game)) {
-      try {
-        install_supported_client_binary(SUPPORTED_CLIENT_PATCH_URL,
-                                        client_binary, close_running_game);
-      } catch (...) {
-        install_supported_client_binary(BACKUP_SUPPORTED_CLIENT_PATCH_URL,
-                                        client_binary, close_running_game);
-      }
+      install_supported_client_binary(client_binary, close_running_game);
     }
     break;
   }
