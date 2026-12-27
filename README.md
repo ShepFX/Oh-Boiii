@@ -288,8 +288,9 @@ The newest work is on the `own-client` branch. Each release has a tag, such as
 Oh-Boiii is a fork of [boiii-free](https://github.com/Ezz-lol/boiii-free), and
 most of the code is the work of its developers and contributors, whose commits
 are in this repository's history. The Workshop downloader is by
-[Likeicareaboutit](https://github.com/Likeicareaboutit). It's under the
-[GPL-3.0 license](LICENSE), like the original.
+[Likeicareaboutit](https://github.com/Likeicareaboutit). Watching films in
+Theater builds on the work of [Viktor_SMI](https://github.com/ViktorSMI). It's
+under the [GPL-3.0 license](LICENSE), like the original.
 
 ## Disclaimer
 
