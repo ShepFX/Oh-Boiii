@@ -14,6 +14,7 @@
 #include <str.hpp>
 #include <utils/byte_buffer.hpp>
 #include <utils/concurrency.hpp>
+#include <utils/cryptography.hpp>
 #include <utils/nt.hpp>
 #include <utils/properties.hpp>
 #include <utils/string.hpp>
@@ -50,31 +51,65 @@ override_slot &slot(const game::ClientNum_t client_num) {
   return overrides[static_cast<size_t>(client_num)];
 }
 
-std::string sanitize_name(const std::string &name) {
+constexpr const char *name_property = "playerName";
+constexpr const char *name_chosen_property = "playerNameChosen";
+constexpr const char *neutral_name_property = "neutralPlayerName";
+
+std::string clean_name(const std::string &name,
+                       const size_t max_length = std::string::npos) {
   std::string result;
   for (const char c : name) {
     const unsigned char uc = static_cast<unsigned char>(c);
     if (uc >= 32 && uc <= 126)
       result += c;
   }
+  utils::string::trim(result);
+  if (result.size() > max_length) {
+    result.resize(max_length);
+    utils::string::trim(result);
+  }
   return result;
 }
 
-void update_player_name(const std::string &new_name) {
+// Older versions saved the Windows username as the player's name without
+// asking. It's often someone's real name, so it doesn't count as chosen.
+bool is_old_default(const std::string &name) {
+  const std::string windows_name = utils::nt::get_user_name();
+  return name == "Unknown Soldier" || name == clean_name(windows_name) ||
+         name == clean_name(windows_name, max_typed_name_length);
+}
+
+// Kept, so a player who hasn't picked a name has the same one every time
+std::string get_neutral_name() {
+  std::string name =
+      clean_name(utils::properties::load(neutral_name_property).value_or(""));
+  if (name.empty()) {
+    name = utils::string::va(
+        "Player%u", 1000 + utils::cryptography::random::get_integer() % 9000);
+    utils::properties::store(neutral_name_property, name);
+  }
+  return name;
+}
+
+std::string get_default_name() {
+  const std::string steam_name =
+      clean_name(steam_proxy::get_player_name(), max_typed_name_length);
+  return steam_name.empty() ? get_neutral_name() : steam_name;
+}
+
+bool choose_name(const std::string &new_name) {
+  if (new_name.empty())
+    return false;
   player_name.access([&](std::string &name) { name = new_name; });
-  utils::properties::store("playerName", new_name);
+  utils::properties::store(name_property, new_name);
+  utils::properties::store(name_chosen_property, "1");
+  return true;
 }
 
 void load_player_name() {
-  std::string name =
-      sanitize_name(utils::properties::load("playerName").value_or(""));
-  if (name.empty())
-    name = sanitize_name(steam_proxy::get_player_name());
-  if (name.empty())
-    name = sanitize_name(utils::nt::get_user_name());
-  if (name.empty())
-    name = "Unknown Soldier";
-  update_player_name(name);
+  const std::optional<std::string> chosen = get_chosen_name();
+  const std::string name = chosen ? *chosen : get_default_name();
+  player_name.access([&](std::string &current) { current = name; });
 }
 
 std::string strip_color_codes(const std::string &s) {
@@ -328,6 +363,19 @@ void clear_on_disconnect() {
 }
 } // namespace
 
+std::optional<std::string> get_chosen_name() {
+  const std::string name =
+      clean_name(utils::properties::load(name_property).value_or(""));
+  if (name.empty() ||
+      (!utils::properties::load(name_chosen_property) && is_old_default(name)))
+    return std::nullopt;
+  return name;
+}
+
+bool choose_typed_name(const std::string &name) {
+  return choose_name(clean_name(name, max_typed_name_length));
+}
+
 const char *get_player_name() {
   const std::string n = player_name.copy();
   return utils::string::va("%.*s", static_cast<int>(n.size()), n.data());
@@ -380,8 +428,9 @@ struct component final : generic_component {
       command::add("name", [](const command::params &params) {
         if (params.size() != 2)
           return;
-        update_player_name(params[1]);
-        toast::success("Name Changed", params[1]);
+        const std::string new_name = clean_name(params[1]);
+        if (choose_name(new_name))
+          toast::success("Name Changed", new_name);
       });
 
       network::on(sync_packet_name, receive_override);
