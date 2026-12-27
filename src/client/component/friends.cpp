@@ -9,6 +9,7 @@
 #include "nat.hpp"
 #include "network.hpp"
 #include "scheduler.hpp"
+#include "server_list.hpp"
 #include "toast.hpp"
 #include <game/utils.hpp>
 
@@ -41,6 +42,7 @@ utils::concurrency::container<std::vector<recent_player>> recent_players;
 std::mutex invites_mutex;
 std::unordered_map<game::XUID, std::chrono::steady_clock::time_point>
     pending_invites;
+std::unordered_map<game::XUID, std::vector<game::net::netadr_t>> failed_invites;
 
 std::mutex browser_routes_mutex;
 std::unordered_map<std::string, game::XUID> browser_routes;
@@ -302,7 +304,11 @@ void receive_invite(const game::net::netadr_t &sender,
 
   {
     std::lock_guard lock(invites_mutex);
-    pending_invites[inviter] = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const auto [invite, is_new] = pending_invites.try_emplace(inviter, now);
+    // Every master server we share with the inviter passes on the same invite
+    if (!is_new && now - std::exchange(invite->second, now) < 2s)
+      return;
   }
   scheduler::once(
       [inviter, inviter_name] {
@@ -325,6 +331,14 @@ void receive_invite_failed(const game::net::netadr_t &sender,
       std::string(reinterpret_cast<const char *>(data.data()), data.size())
           .c_str(),
       nullptr, 10);
+  {
+    std::lock_guard lock(invites_mutex);
+    const auto failed = failed_invites.find(target);
+    if (failed == failed_invites.end() ||
+        !server_list::answered_by_every_master(failed->second, sender))
+      return;
+    failed_invites.erase(failed);
+  }
   scheduler::once(
       [target] {
         toast::warn("Invite", get_known_name(target) +
@@ -473,6 +487,10 @@ bool invite_to_game(const game::XUID steam_id) {
   add_friend(steam_id, target_name);
 
   const std::string_view own_name = name::get_player_name();
+  {
+    std::lock_guard lock(invites_mutex);
+    failed_invites[steam_id].clear();
+  }
   nat::send_invite(steam_id,
                    own_name.empty() ? "Player" : std::string(own_name));
   toast::success("Invite", "Invite sent to " + target_name + ".");
