@@ -4,11 +4,11 @@ Assets provided by Treyarch, mods, or custom maps can be overriden.
 
 ## Asset Support
 
-At this time, BOIII supports overriding `Rawfile` and `ScriptParseTree` (GSC or
-CSC script) assets.
+At this time, Oh-Boiii supports overriding `Rawfile` and `ScriptParseTree` (GSC
+or CSC script) assets.
 
 Lua `Rawfile` assets can be loaded as either compiled Lua bytecode or Lua source
-code. Lua source code will be compiled to Lua bytecode in memory by boiii at
+code. Lua source code will be compiled to Lua bytecode in memory by Oh-Boiii at
 time of load. Lua source code does not need to be compiled by the user prior to
 usage.
 
@@ -19,7 +19,7 @@ GSC and CSC script overrides are handled uniquely, and as such are
 
 Asset overrides must be placed in either of the following trees.
 
-- `%LOCALAPPDATA%/boiii/data`
+- `%LOCALAPPDATA%/oh-boiii/data`
 - `<game installation directory>/boiii`
 
 The override's path relative to the tree must match the name of the asset in the
@@ -29,8 +29,8 @@ engine.
 
 Mod-specific asset overrides are supported. These assets must be placed in a
 directory with name matching the given mod's publisher ID, which must be located
-at the top level of the given BOIII data tree. The override's path relative to
-the directory with name matching the given mod's publisher ID must match the
+at the top level of the given Oh-Boiii data tree. The override's path relative
+to the directory with name matching the given mod's publisher ID must match the
 name of the asset in the engine.
 
 Mod-specific asset overrides will only be loaded if the given mod is loaded, and
@@ -40,7 +40,7 @@ will not be loaded otherwise.
 
 Map-specific asset overrides are supported. These assets must be placed in a
 directory with name matching the given map's internal name, which must be
-located at the top level of the given BOIII data tree. The override's path
+located at the top level of the given Oh-Boiii data tree. The override's path
 relative to the directory with name matching the given map's internal name must
 match the name of the asset in the engine.
 
