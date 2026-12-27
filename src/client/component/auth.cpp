@@ -467,12 +467,25 @@ void issue_challenge(const game::net::netadr_t &target,
   }
 }
 
-bool find_challenge(const game::net::netadr_t &target, challenge_t &challenge) {
+// Whether the key belongs to a player of this PC
+bool is_own_key(const utils::cryptography::ecc::key &key) {
+  return game::is_client() &&
+         (key.get_hash() == get_client_guid(game::CONTROLLER_INDEX_0) ||
+          key.get_hash() == get_client_guid(game::CONTROLLER_INDEX_1));
+}
+
+bool find_challenge(const game::net::netadr_t &target,
+                    const utils::cryptography::ecc::key &key,
+                    challenge_t &challenge) {
   // Our own player joining a game we run, which includes the one behind the
-  // main menu. No challenge reaches them, as we only send those over the
-  // network. The game marks an address like this only for its own packets, so
-  // what our player signed is all there is to check against.
+  // main menu. The packets stay inside this process, so the challenge we send
+  // over the network never reaches them. Check what they signed instead. Only
+  // this PC's keys may do that, so it's no use to anyone else even if they
+  // could fake the address.
   if (target.type == game::net::netadrtype_t::LOOPBACK) {
+    if (!is_own_key(key)) {
+      return false;
+    }
     const std::scoped_lock lock(latest_challenge_mutex);
     memcpy(challenge, latest_challenge, std::size(challenge));
     return true;
@@ -549,7 +562,7 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
   key.deserialize(&key_ser);
 
   challenge_t challenge = {0};
-  if (!find_challenge(target, challenge) ||
+  if (!find_challenge(target, key, challenge) ||
       !utils::cryptography::ecc::verify_message<CHALLENGE_LENGTH>(
           key, challenge, signature_serialized_str)) {
 
