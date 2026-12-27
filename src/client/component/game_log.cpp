@@ -6,7 +6,6 @@
 
 #include <game/utils.hpp>
 
-#include "game_event.hpp"
 #include "game_log.hpp"
 #include "sv.hpp"
 
@@ -111,8 +110,13 @@ int32_t format_init_game(char *buffer, const int32_t size,
 }
 
 // The game only prints this to the console, but admin tools read the end of a
-// match from the log
-void log_shutdown_game() { game::G_LogPrintf("ShutdownGame:\n"); }
+// match from the log. A fast_restart ends one too, and there free_scripts is 0
+void log_shutdown_game(const game::consoleChannel_e channel,
+                       const game::consoleLabel label, const char *fmt,
+                       const int32_t free_scripts) {
+  game::com::Com_Printf(channel, label, fmt, free_scripts);
+  game::G_LogPrintf("ShutdownGame:\n");
+}
 
 game::EngineDependentDvar register_g_log_stub() {
   return game::register_dvar_string("g_log", "games_mp.log",
@@ -153,8 +157,7 @@ public:
 
     utils::hook::call(0x1402AC095_g, format_init_game);
     utils::hook::call(0x140298F9F_g, log_chat);
-
-    game_event::on_g_shutdown_game(log_shutdown_game);
+    utils::hook::call(0x1402ADDFF_g, log_shutdown_game);
   }
 };
 } // namespace game_log
