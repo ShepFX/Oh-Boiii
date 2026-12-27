@@ -162,6 +162,15 @@ void create_ip_socket() {
 
     socket_set_blocking(sock, false);
 
+    // Otherwise Windows fails our next read whenever something we sent reached
+    // a closed port, such as a server that has shut down
+    constexpr DWORD SET_REPORT_CLOSED_PORTS = IOC_IN | IOC_VENDOR | 12;
+    BOOL report_closed_ports = FALSE;
+    DWORD ignored = 0;
+    WSAIoctl(sock, SET_REPORT_CLOSED_PORTS, &report_closed_ports,
+             sizeof(report_closed_ports), nullptr, 0, &ignored, nullptr,
+             nullptr);
+
     const uint32_t address = htonl(INADDR_ANY);
     const uint16_t wanted_port = game::port();
     uint16_t port = wanted_port;
@@ -324,7 +333,7 @@ game::net::netadr_t address_from_string(const std::string_view &address) {
 void address_from_string_async(std::string address, resolvedAddrCallback_t cb) {
   scheduler::once([address = std::move(address),
                    cb = std::move(cb)]() { cb(address_from_string(address)); },
-                  scheduler::pipeline::async);
+                  scheduler::pipeline::slow);
 }
 
 game::net::netadr_t address_from_ip(const uint32_t ip, const uint16_t port) {

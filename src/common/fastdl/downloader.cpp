@@ -1,6 +1,7 @@
 #include "downloader.hpp"
 
 #include <brand.hpp>
+#include <utils/cryptography.hpp>
 #include <utils/http_file_server.hpp>
 #include <utils/string.hpp>
 
@@ -11,6 +12,8 @@
 #include <condition_variable>
 #include <format>
 #include <fstream>
+#include <unordered_set>
+#include <utility>
 
 namespace fastdl {
 namespace {
@@ -212,6 +215,8 @@ private:
   std::stop_token stop_;
   http_session http_;
   download_progress progress_;
+  // Base URLs that couldn't be reached. Trying them for every item takes long.
+  std::unordered_set<std::string> unreachable_;
   // How many files still have to be installed from each staged one
   std::unordered_map<std::string, size_t> uses_;
 
@@ -229,10 +234,13 @@ private:
   std::optional<source> find_source(const content_item &item) {
     this->report(download_phase::connecting);
     for (const std::string &base : this->request_.base_urls) {
+      if (this->unreachable_.contains(base)) {
+        continue;
+      }
       const std::string url =
           base + "/" + utils::http::encode_path(item.remote_path);
       if (std::optional<std::vector<content_file>> files =
-              this->get_manifest(url + "/manifest.json")) {
+              this->get_manifest(base, url + "/manifest.json")) {
         return source{url, std::move(*files)};
       }
     }
@@ -240,7 +248,7 @@ private:
   }
 
   std::optional<std::vector<content_file>>
-  get_manifest(const std::string &url) {
+  get_manifest(const std::string &base, const std::string &url) {
     const auto deadline =
         std::chrono::steady_clock::now() + MAX_WAIT_FOR_SERVER;
     int failures = 0;
@@ -266,6 +274,9 @@ private:
       if (!answer.completed && answer.status != 0 && ++failures < 3) {
         sleep(1s, this->stop_);
         continue;
+      }
+      if (!answer.completed && answer.status == 0) {
+        this->unreachable_.insert(base);
       }
       return std::nullopt;
     }
@@ -431,9 +442,50 @@ private:
     this->report();
   }
 
-  bool is_staged(const content_file &file) {
-    return this->request_.hashes->get(this->staged_path(file), this->stop_) ==
-           file.sha1;
+  // The staged part of a file, hashed as it grows so that it doesn't have to be
+  // read again at the end
+  struct staged_file {
+    std::filesystem::path path;
+    uint64_t size{};
+    utils::cryptography::sha1::hasher hasher;
+
+    void clear() {
+      std::error_code ec;
+      std::filesystem::remove(this->path, ec);
+      this->size = 0;
+      this->hasher = {};
+    }
+  };
+
+  // Continues with what an earlier attempt left behind
+  staged_file open_staged(const content_file &file,
+                          const uint64_t done_before) {
+    staged_file staged{
+        .path = this->staged_path(file), .size = 0, .hasher = {}};
+    std::error_code ec;
+    const uintmax_t size = std::filesystem::file_size(staged.path, ec);
+    if (ec || size > file.size) {
+      staged.clear();
+      return staged;
+    }
+
+    std::ifstream in(staged.path, std::ios::binary);
+    std::string chunk(1024 * 1024, '\0');
+    while (in) {
+      if (this->stop_.stop_requested()) {
+        throw cancelled{};
+      }
+      in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+      const size_t read = static_cast<size_t>(in.gcount());
+      staged.hasher.update({chunk.data(), read});
+      staged.size += read;
+      this->progress_.bytes_done = done_before + staged.size;
+      this->report();
+    }
+    if (staged.size != size) {
+      staged.clear();
+    }
+    return staged;
   }
 
   void copy(const pending_file &entry, const uint64_t done_before) {
@@ -460,38 +512,28 @@ private:
 
   void download(const pending_file &entry, const uint64_t done_before) {
     const content_file &file = *entry.file;
-    const std::filesystem::path staged = this->staged_path(file);
+    staged_file staged = this->open_staged(file, done_before);
 
     int failures = 0;
     bool started_over = false;
     while (true) {
-      std::error_code ec;
-      uint64_t have = std::filesystem::file_size(staged, ec);
-      if (ec || have > file.size) {
-        have = 0;
-        std::filesystem::remove(staged, ec);
-      }
-
       long status = HTTP_PARTIAL;
       std::chrono::seconds retry_after{};
-      const uint64_t had = have;
-      if (have < file.size) {
-        const response answer = this->receive(entry, staged, have, done_before);
+      const uint64_t had = staged.size;
+      if (staged.size < file.size) {
+        const response answer = this->receive(entry, staged, done_before);
         status = answer.status;
         retry_after = answer.retry_after;
       } else if (file.size == 0) {
-        std::ofstream(staged, std::ios::binary | std::ios::trunc);
+        std::ofstream(staged.path, std::ios::binary | std::ios::trunc);
       }
 
-      if (have == file.size) {
-        if (this->is_staged(file)) {
+      if (staged.size == file.size) {
+        if (staged.hasher.finish() == file.sha1) {
           return;
         }
-        if (this->stop_.stop_requested()) {
-          throw cancelled{};
-        }
         // Resumed from something else, or damaged on the way
-        std::filesystem::remove(staged, ec);
+        staged.clear();
         if (std::exchange(started_over, true)) {
           throw failure{"The server's copy of " + file.name +
                         " doesn't match its file list. The server owner may "
@@ -501,13 +543,13 @@ private:
       }
 
       if (status == HTTP_RANGE_NOT_SATISFIABLE) {
-        std::filesystem::remove(staged, ec);
+        staged.clear();
       } else if (status >= 400 && status < 500 && status != 408 &&
                  status != 429) {
         throw failure{std::format("The server doesn't have {} (error {}).",
                                   file.name, status)};
       }
-      failures = have > had ? 0 : failures + 1;
+      failures = staged.size > had ? 0 : failures + 1;
       if (failures >= MAX_FAILURES_IN_A_ROW) {
         throw failure{"Lost the connection to the server. Join again to "
                       "continue where it stopped."};
@@ -518,20 +560,20 @@ private:
     }
   }
 
-  // Adds to the staged file. "have" is its size before and after.
-  response receive(const pending_file &entry,
-                   const std::filesystem::path &staged, uint64_t &have,
+  // Adds to the staged file
+  response receive(const pending_file &entry, staged_file &staged,
                    const uint64_t done_before) {
-    std::ofstream out(staged, std::ios::binary | std::ios::app);
+    std::ofstream out(staged.path, std::ios::binary | std::ios::app);
     if (!out) {
-      throw failure{"Could not write to " + to_utf8(staged) + "."};
+      throw failure{"Could not write to " + to_utf8(staged.path) + "."};
     }
 
-    const bool resuming = have > 0;
+    const bool resuming = staged.size > 0;
     bool first = true;
     bool write_failed = false;
     const response answer = this->http_.get(
-        entry.url, have, [&](const long status, const std::string_view data) {
+        entry.url, staged.size,
+        [&](const long status, const std::string_view data) {
           if (status != HTTP_OK && status != HTTP_PARTIAL) {
             // An error page. The status says enough.
             return true;
@@ -539,10 +581,11 @@ private:
           if (std::exchange(first, false) && resuming && status == HTTP_OK) {
             // No support for ranges, so it's the whole file again
             out.close();
-            out.open(staged, std::ios::binary | std::ios::trunc);
-            have = 0;
+            out.open(staged.path, std::ios::binary | std::ios::trunc);
+            staged.size = 0;
+            staged.hasher = {};
           }
-          if (data.size() > entry.file->size - have) {
+          if (data.size() > entry.file->size - staged.size) {
             return false;
           }
           out.write(data.data(), static_cast<std::streamsize>(data.size()));
@@ -550,8 +593,10 @@ private:
             write_failed = true;
             return false;
           }
-          have += data.size();
-          this->progress_.bytes_done = done_before + have;
+          staged.hasher.update(data);
+          staged.size += data.size();
+          this->progress_.bytes_received += data.size();
+          this->progress_.bytes_done = done_before + staged.size;
           this->report();
           return true;
         });

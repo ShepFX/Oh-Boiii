@@ -626,6 +626,12 @@ void handle_connect_query_response(const bool success,
   const std::string playmode = info.get("playmode");
   const game::eModes mode =
       static_cast<game::eModes>(std::atoi(playmode.data()));
+  if (!game::validate(mode)) {
+    const char *msg = "Invalid game mode.";
+    printf("Connect failed: %s\n", msg);
+    toast::show("Connect failed", msg, "t7_icon_connect_overlays");
+    return;
+  }
   // const game::XUID xuid = strtoull(info.get("xuid").data(), nullptr, 16);
 
   const std::string addr_str = target.toString();

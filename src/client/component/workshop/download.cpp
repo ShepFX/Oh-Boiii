@@ -15,6 +15,8 @@
 
 namespace workshop {
 namespace {
+constexpr std::chrono::hours MAX_UNFINISHED_AGE{24 * 14};
+
 std::atomic<bool> cancel_requested{false};
 
 bool cancelled(const download_job &job) {
@@ -115,6 +117,37 @@ download_with_steamcmd(const download_job &job,
   std::filesystem::rename(find_content(), destination, ec);
   steamcmd::clear_downloads(dir);
   return ec ? download_result::install_failed : download_result::success;
+}
+
+// Leaves out the parts of a file that haven't been downloaded yet
+uint64_t size_on_disk(const std::filesystem::path &folder) {
+  uint64_t total = 0;
+  std::error_code ec;
+  for (std::filesystem::recursive_directory_iterator it(folder, ec), end;
+       !ec && it != end; it.increment(ec)) {
+    ULARGE_INTEGER size{};
+    SetLastError(NO_ERROR);
+    size.LowPart = GetCompressedFileSizeW(it->path().c_str(), &size.HighPart);
+    if (size.LowPart != INVALID_FILE_SIZE || GetLastError() == NO_ERROR)
+      total += size.QuadPart;
+  }
+  return total;
+}
+
+// Downloads that nobody continued
+void remove_old_downloads(const std::filesystem::path &downloads) {
+  const auto oldest =
+      std::filesystem::file_time_type::clock::now() - MAX_UNFINISHED_AGE;
+  std::vector<std::filesystem::path> old;
+  std::error_code ec;
+  for (const std::filesystem::directory_entry &entry :
+       std::filesystem::directory_iterator(downloads, ec)) {
+    std::error_code entry_ec;
+    if (entry.last_write_time(entry_ec) < oldest && !entry_ec)
+      old.push_back(entry.path());
+  }
+  for (const std::filesystem::path &path : old)
+    std::filesystem::remove_all(path, ec);
 }
 
 download_result run_download(const std::string_view &id, game::ZoneType type,
@@ -218,18 +251,25 @@ download_result download_item(const download_job &job,
   const std::filesystem::path game_path = game::get_game_path();
   const workshop_info info = get_steam_workshop_info(job.id);
 
+  // What's in here stays when the download stops, so it can continue later
+  const std::filesystem::path downloads = game_path / "workshop_downloads";
+  const std::filesystem::path staging = downloads / job.id;
+  const std::filesystem::path steamcmd_staging = downloads / (job.id + "_cmd");
+  remove_old_downloads(downloads);
+
   ULARGE_INTEGER free_bytes{};
   if (info.file_size &&
       GetDiskFreeSpaceExW(game_path.c_str(), &free_bytes, nullptr, nullptr) &&
-      free_bytes.QuadPart < info.file_size + (512ull << 20)) {
+      free_bytes.QuadPart + size_on_disk(staging) <
+          info.file_size + (512ull << 20)) {
     return download_result::no_space;
   }
 
-  const std::filesystem::path staging =
-      game_path / "workshop_downloads" / job.id;
   std::error_code ec;
-  std::filesystem::remove_all(staging, ec);
   std::filesystem::create_directories(staging, ec);
+  // Starts its age over, see remove_old_downloads
+  std::filesystem::last_write_time(
+      staging, std::filesystem::file_time_type::clock::now(), ec);
 
   cdn_progress progress;
   std::atomic<bool> done{false};
@@ -268,10 +308,13 @@ download_result download_item(const download_job &job,
   done = true;
   reporter.join();
 
+  std::filesystem::path finished = staging;
   if (result != download_result::success && !cancelled(job)) {
     printf("[ Workshop ] Falling back to SteamCMD for %s\n", job.id.c_str());
-    std::filesystem::remove_all(staging, ec);
-    result = download_with_steamcmd(job, staging);
+    std::filesystem::remove_all(steamcmd_staging, ec);
+    std::filesystem::create_directories(downloads, ec);
+    result = download_with_steamcmd(job, steamcmd_staging);
+    finished = steamcmd_staging;
   }
 
   if (cancelled(job))
@@ -281,14 +324,16 @@ download_result download_item(const download_job &job,
     if (job.report)
       job.report({"Installing..."});
     const std::filesystem::path target =
-        install_folder(staging, job.id, job.type);
+        install_folder(finished, job.id, job.type);
     if (target.empty())
       result = download_result::install_failed;
     else if (installed)
       *installed = target;
   }
 
-  std::filesystem::remove_all(staging, ec);
+  std::filesystem::remove_all(steamcmd_staging, ec);
+  if (result == download_result::success)
+    std::filesystem::remove_all(staging, ec);
   return result;
 }
 
@@ -456,5 +501,7 @@ std::string current_id() {
 }
 
 uint32_t generation() { return generation_counter; }
+
+void notify_changed() { ++generation_counter; }
 } // namespace queue
 } // namespace workshop

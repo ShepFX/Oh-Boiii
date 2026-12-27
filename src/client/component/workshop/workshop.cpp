@@ -1256,7 +1256,7 @@ void offer_download(game::ZoneType zoneType, const std::string_view &name,
             std::format("Download {}?", game::toString(zoneType)), message,
             [id, zoneType] { start_download(id, zoneType); });
       },
-      scheduler::pipeline::async);
+      scheduler::pipeline::slow);
 }
 
 bool is_busy_downloading() {

@@ -128,6 +128,14 @@ std::vector<std::string> InputDevices() {
   return devices;
 }
 
+namespace {
+thread_local uint64_t current_speaker = 0;
+} // namespace
+
+void SetSpeaker(const uint64_t xuid) { current_speaker = xuid; }
+
+uint64_t GetSpeaker() { return current_speaker; }
+
 bool Voice::InputDeviceChanged() const {
   return selected_input_device() != inputDevice;
 }
@@ -650,6 +658,12 @@ EVoiceResult Voice::Decompress(const void *pCompressed, uint32_t cbCompressed,
         });
     std::scoped_lock<std::recursive_mutex> lock(decoderMapMutex);
     int32_t err = OPUS_OK;
+    if (decoderMap.size() >= MAX_DECODERS && !decoderMap.contains(stream)) {
+      for (const auto &[id, old] : decoderMap) {
+        opus_decoder_destroy(old);
+      }
+      decoderMap.clear();
+    }
     OpusDecoder *&decoder = decoderMap[stream];
     if (!decoder) {
       decoder = opus_decoder_create(static_cast<opus_int32>(decodeRate),

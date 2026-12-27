@@ -357,9 +357,10 @@ inline void flush_exec_all() {
   // Uses TAC encryption when accessing the `cgArray` in client. Hangs forever
   // if original implementation is called from outside the BO3 engine address
   // space.
-  HOOK_FLUSH_EXEC(GetTime);
-  HOOKED_OPCODE_HANDLERS[+op::Opcode::GetTime] =
-      &op::VM_OP_GetTime_Handler_Impl;
+  // Called straight from the game's table, as custom maps can call it a lot and
+  // it only reads a value.
+  hook_opcode(NSOP(GetTime), &op::VM_OP_GetTime_Handler_Impl,
+              &HOOKED_OPCODE_HANDLERS[+NSOP(GetTime)]);
 
   // For `replacefunc` redirects
   HOOK_OP(SafeCreateLocalVariables, redirect_or_default);

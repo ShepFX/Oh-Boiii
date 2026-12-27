@@ -1027,7 +1027,7 @@ luaReturnCount_e open_url_stub(lua_State *luaVM) {
               ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr,
                             SW_SHOWNORMAL);
             },
-            scheduler::pipeline::async);
+            scheduler::pipeline::slow);
       },
       [url] {
         pending = false;

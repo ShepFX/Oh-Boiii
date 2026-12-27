@@ -29,6 +29,9 @@ struct download_progress {
   // Of the current phase
   uint64_t bytes_done{};
   uint64_t bytes_total{};
+  // Over the network. Unlike bytes_done it leaves out what was there already,
+  // and never goes down.
+  uint64_t bytes_received{};
 };
 
 struct download_request {
