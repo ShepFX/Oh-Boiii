@@ -42,6 +42,9 @@ private:
 
 class encrypted_reply final : public typed_reply {
 public:
+  // Messages are numbered per connection
+  static void reset_message_count();
+
   encrypted_reply(const uint8_t type, bit_buffer *bbuffer) : typed_reply(type) {
     this->buffer_.append(bbuffer->get_buffer());
   }

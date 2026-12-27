@@ -49,115 +49,129 @@ void lobby_server::send_reply(reply *data) {
 }
 
 void lobby_server::handle(const std::string &packet) {
-  byte_buffer buffer(packet);
-  buffer.set_use_data_types(false);
+  constexpr int32_t client_header_size = 0xC8;
+  constexpr int32_t max_message_size = 0x4000000;
 
-  try {
-    while (buffer.has_more_data()) {
-      int size;
-      buffer.read_int32(&size);
+  const auto read_size = [](const std::string &data) {
+    int32_t size = 0;
+    std::memcpy(&size, data.data(), sizeof(size));
+    return size;
+  };
 
-      if (size <= 0) {
-        const std::string zero("\x00\x00\x00\x00", 4);
-        raw_reply reply(zero);
-        this->send_reply(&reply);
-        return;
-      }
-      if (size == 0xC8) {
-#ifndef NDEBUG
-        printf("[DW]: [lobby]: received client_header_ack.\n");
-#endif
+  // The first packet of a connection. Anything left from the previous one has
+  // no use anymore.
+  if (packet.size() >= sizeof(int32_t) &&
+      read_size(packet) == client_header_size) {
+    this->received_.clear();
+    this->handle_client_header(packet);
+    return;
+  }
 
-        int c8;
-        buffer.read_int32(&c8);
-        std::string packet_1 = buffer.get_remaining();
-        queue_packet_to_hash(packet_1);
-
-        const std::string packet_2(
-            "\x16\x00\x00\x00\xab\x81\xd2\x00\x00\x00\x13\x37\x13\x37\x13\x37"
-            "\x13\x37\x13\x37\x13\x37\x13\x37\x13\x37",
-            26);
-        queue_packet_to_hash(packet_2);
-
-        raw_reply reply(packet_2);
-        this->send_reply(&reply);
-#ifndef NDEBUG
-        printf("[DW]: [lobby]: sending server_header_ack.\n");
-#endif
-        return;
-      }
-
-      if (buffer.size() < static_cast<size_t>(size))
-        return;
-
-      uint8_t check_ab;
-      buffer.read_ubyte(&check_ab);
-      if (check_ab == 0xAB) {
-        uint8_t type;
-        buffer.read_ubyte(&type);
-
-        if (type == 0x82) {
-#ifndef NDEBUG
-          printf("[DW]: [lobby]: received client_auth.\n");
-#endif
-          std::string packet_3(packet.data(),
-                               packet.size() -
-                                   8); // this 8 are client hash check?
-
-          queue_packet_to_hash(packet_3);
-          derive_keys_s1();
-
-          char buff[14] = "\x0A\x00\x00\x00\xAB\x83";
-          std::memcpy(&buff[6], get_response_id().data(), 8);
-          std::string response(buff, 14);
-
-          raw_reply reply(response);
-          this->send_reply(&reply);
-
-#ifndef NDEBUG
-          printf("[DW]: [lobby]: sending server_auth_done.\n");
-#endif
-          return;
-        }
-        if (type == 0x85) {
-          uint32_t msg_count;
-          buffer.read_uint32(&msg_count);
-
-          char seed[16];
-          buffer.read(16, &seed);
-
-          std::string enc = buffer.get_remaining();
-
-          char hash[8];
-          std::memcpy(hash, &(enc.data()[enc.size() - 8]), 8);
-
-          std::string dec = utils::cryptography::aes::decrypt(
-              std::string(enc.data(), enc.size() - 8), std::string(seed, 16),
-              get_decrypt_key());
-
-          byte_buffer serv(dec);
-          serv.set_use_data_types(false);
-
-          uint32_t serv_size;
-          serv.read_uint32(&serv_size);
-
-          uint8_t magic; // 0x86
-          serv.read_ubyte(&magic);
-
-          uint8_t service_id;
-          serv.read_ubyte(&service_id);
-
-          this->call_service(service_id, serv.get_remaining());
-
-          return;
-        }
-      }
-
-      printf("[DW]: [lobby]: ERROR! received unk message.\n");
+  this->received_ += packet;
+  while (this->received_.size() >= sizeof(int32_t)) {
+    const int32_t size = read_size(this->received_);
+    if (size <= 0) {
+      this->received_.clear();
+      raw_reply reply(std::string(4, '\0'));
+      this->send_reply(&reply);
       return;
     }
-  } catch (...) {
+    if (size > max_message_size) {
+      this->received_.clear();
+      printf("[DW]: [lobby]: ERROR! received a malformed message.\n");
+      return;
+    }
+
+    const size_t total_size = sizeof(size) + static_cast<size_t>(size);
+    if (this->received_.size() < total_size) {
+      return; // The rest is still on its way
+    }
+
+    const std::string message = this->received_.substr(0, total_size);
+    this->received_.erase(0, total_size);
+    this->handle_message(message);
   }
+}
+
+void lobby_server::handle_client_header(const std::string &packet) {
+#ifndef NDEBUG
+  printf("[DW]: [lobby]: received client_header_ack.\n");
+#endif
+
+  this->discard_output();
+  encrypted_reply::reset_message_count();
+  reset_packet_hash();
+
+  constexpr size_t header_size = 2 * sizeof(int32_t);
+  queue_packet_to_hash(packet.substr(std::min(header_size, packet.size())));
+
+  const std::string packet_2(
+      "\x16\x00\x00\x00\xab\x81\xd2\x00\x00\x00\x13\x37\x13\x37\x13\x37"
+      "\x13\x37\x13\x37\x13\x37\x13\x37\x13\x37",
+      26);
+  queue_packet_to_hash(packet_2);
+
+  raw_reply reply(packet_2);
+  this->send_reply(&reply);
+#ifndef NDEBUG
+  printf("[DW]: [lobby]: sending server_header_ack.\n");
+#endif
+}
+
+void lobby_server::handle_message(const std::string &message) {
+  constexpr size_t hash_size = 8;
+
+  byte_buffer buffer(message);
+  buffer.set_use_data_types(false);
+
+  int32_t size = 0;
+  uint8_t check_ab = 0, type = 0;
+  buffer.read_int32(&size);
+  buffer.read_ubyte(&check_ab);
+  buffer.read_ubyte(&type);
+
+  if (check_ab == 0xAB && type == 0x82 && message.size() > hash_size) {
+#ifndef NDEBUG
+    printf("[DW]: [lobby]: received client_auth.\n");
+#endif
+    // The last 8 bytes are probably a hash
+    queue_packet_to_hash(message.substr(0, message.size() - hash_size));
+    derive_keys_s1();
+
+    raw_reply reply(std::string("\x0A\x00\x00\x00\xAB\x83", 6) +
+                    get_response_id());
+    this->send_reply(&reply);
+
+#ifndef NDEBUG
+    printf("[DW]: [lobby]: sending server_auth_done.\n");
+#endif
+    return;
+  }
+
+  if (check_ab == 0xAB && type == 0x85) {
+    uint32_t msg_count = 0;
+    char seed[16]{};
+    if (buffer.read_uint32(&msg_count) && buffer.read(sizeof(seed), seed)) {
+      const std::string enc = buffer.get_remaining();
+      if (enc.size() > hash_size) {
+        byte_buffer serv(utils::cryptography::aes::decrypt(
+            enc.substr(0, enc.size() - hash_size),
+            std::string(seed, sizeof(seed)), get_decrypt_key()));
+        serv.set_use_data_types(false);
+
+        uint32_t serv_size = 0;
+        uint8_t magic = 0; // 0x86
+        uint8_t service_id = 0;
+        if (serv.read_uint32(&serv_size) && serv.read_ubyte(&magic) &&
+            serv.read_ubyte(&service_id)) {
+          this->call_service(service_id, serv.get_remaining());
+          return;
+        }
+      }
+    }
+  }
+
+  printf("[DW]: [lobby]: ERROR! received unk message.\n");
 }
 
 void lobby_server::call_service(const uint8_t id, const std::string &data) {
@@ -171,7 +185,7 @@ void lobby_server::call_service(const uint8_t id, const std::string &data) {
 
     // return no error
     byte_buffer buffer(data);
-    uint8_t task_id;
+    uint8_t task_id{};
     buffer.read_ubyte(&task_id);
 
     this->create_reply(task_id).send();

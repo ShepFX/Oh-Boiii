@@ -11,6 +11,7 @@ private:
   using callback = std::function<std::string()>;
   using resource_variant = std::variant<std::string, callback>;
   std::vector<std::pair<std::regex, resource_variant>> publisher_resources_;
+  std::unordered_map<std::string, std::string> compressed_resources_;
 
   void map_publisher_resource(const std::string &expression, INT id);
   void map_publisher_resource_variant(const std::string &expression,

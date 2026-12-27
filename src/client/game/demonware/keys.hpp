@@ -2,6 +2,8 @@
 
 namespace demonware {
 void derive_keys_s1();
+// The keys come from the packets of one connection
+void reset_packet_hash();
 void queue_packet_to_hash(const std::string &packet);
 void set_session_key(const std::string &key);
 std::string get_decrypt_key();
