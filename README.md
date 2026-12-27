@@ -258,6 +258,9 @@ and overall preferred approach.
    - Edit `zone/dedicated.cfg`
    - Set server name, map rotation, game mode
    - Configure player count and rules
+   - Color the server name with the game's color codes, for example
+     `set live_steam_server_name "^6My ^7Server"`. `^1` is red, `^2` green, `^3`
+     yellow, `^4` blue, `^5` cyan, `^6` pink and `^7` white.
 
 4. **Setup firewall rules:**
    - Allow UDP port 27017 (or your custom port)

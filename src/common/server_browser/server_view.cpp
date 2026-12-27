@@ -17,6 +17,12 @@ std::string to_lower(std::string text) {
   return text;
 }
 
+// The game's color codes run from ^0 to ^;
+bool is_color_code(const std::string_view text, const size_t index) {
+  return text[index] == '^' && index + 1 < text.size() &&
+         text[index + 1] >= '0' && text[index + 1] <= ';';
+}
+
 std::string normalize(const std::string_view text) {
   return to_lower(strip_colors(text));
 }
@@ -131,11 +137,29 @@ std::string strip_colors(const std::string_view text) {
   std::string result;
   result.reserve(text.size());
   for (size_t i = 0; i < text.size(); ++i) {
-    if (text[i] == '^' && i + 1 < text.size() && text[i + 1] >= '0' &&
-        text[i + 1] <= '9') {
+    if (is_color_code(text, i)) {
       ++i;
     } else {
       result.push_back(text[i]);
+    }
+  }
+  return result;
+}
+
+std::string clean_text(const std::string_view text, const size_t max_length) {
+  std::string result;
+  for (size_t i = 0; i < text.size() && result.size() < max_length; ++i) {
+    const char c = text[i];
+    if (is_color_code(text, i)) {
+      // Whole or not at all
+      if (result.size() + 2 > max_length) {
+        break;
+      }
+      result.append(text.substr(i, 2));
+      ++i;
+    } else if (static_cast<unsigned char>(c) >= ' ' && c != '^' && c != '$' &&
+               c != '{' && c != '}') {
+      result.push_back(c);
     }
   }
   return result;
