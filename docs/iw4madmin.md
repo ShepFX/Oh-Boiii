@@ -22,12 +22,12 @@ set g_log "games_mp.log"
 
 When IW4MAdmin asks for the server's details:
 
-| Question             | Answer                                                                                |
-| -------------------- | ------------------------------------------------------------------------------------- |
-| IP address and port  | The server's IP address, and its game port, such as `27017`                           |
-| RCon password        | The `rcon_password` from above                                                        |
-| RCon and event parser | `BOIII Parser`                                                                        |
-| Log path             | The full path to the log, such as `C:\BO3Server\games_mp.log`. It can't be found on its own |
+| Question              | Answer                                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------- |
+| IP address and port   | The server's IP address, and its game port, such as `27017`                                 |
+| RCon password         | The `rcon_password` from above                                                              |
+| RCon and event parser | `BOIII Parser`                                                                              |
+| Log path              | The full path to the log, such as `C:\BO3Server\games_mp.log`. It can't be found on its own |
 
 ## What to know
 
