@@ -419,6 +419,7 @@ luaReturnCount_e polldownloads(lua_State *luaVM) {
     table row{};
     const downloads_ui::download_state state = downloads_ui::get_state();
     row.set("active", state.active && !state.hidden);
+    row.set("joining", state.joining);
     row.set("title", state.item_name);
     row.set("status", state.status_line);
     row.set("done", static_cast<double>(state.downloaded_bytes));
