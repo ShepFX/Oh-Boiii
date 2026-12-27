@@ -28,8 +28,10 @@ const game::sv::client_s *get_client(scriptInstance_t inst,
   return client;
 }
 
-// player GetLogGuid();
-void gscr_get_log_guid(scriptInstance_t inst, scr_entref_t *entref) {
+// player GetGuid();
+// The engine never sets the number it returns, so it's always 0. Stock Zombies
+// scripts log it, which made every player look the same to admin tools
+void gscr_get_guid(scriptInstance_t inst, scr_entref_t *entref) {
   if (const game::sv::client_s *client = get_client(inst, entref)) {
     Scr_AddString(inst,
                   ::game_log::get_player_id(
@@ -50,7 +52,9 @@ struct component final : generic_component {
   DEFINE_COMPONENT_NAME("gsc/func/game_log");
 
   void post_unpack() override {
-    register_builtin(SCRIPTINSTANCE_SERVER, "getlogguid", gscr_get_log_guid, 0);
+    if (game::is_server()) {
+      register_builtin(SCRIPTINSTANCE_SERVER, "getguid", gscr_get_guid, 0);
+    }
     register_builtin(SCRIPTINSTANCE_SERVER, "getlogname", gscr_get_log_name, 0);
   }
 };
