@@ -673,6 +673,9 @@ void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
     const auto connect_direct = [=] {
       // Joining a lobby takes a while, and the menus can switch the mode back
       with_mode(mode, [=] {
+        // The menus keep the map they last had selected, and switching modes
+        // selects that mode's first one
+        game::Dvar_SetFromStringByName("ui_mapname", map.c_str(), true);
         log_mode_state("Connecting");
         connect_to_lobby(
             game::com::Com_LocalClient_GetControllerIndex(game::LOCAL_CLIENT_0),
