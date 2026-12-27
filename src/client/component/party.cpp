@@ -369,18 +369,44 @@ void refresh_server_xp_scales(const game::net::netadr_t &server) {
       true);
 }
 
+// What a match in one mode can leave behind for the next one
+void log_mode_state(const char *when) {
+  using namespace game::lobby;
+  const auto max_clients = [](const LobbyType type) {
+    const session::LobbySession *session = client::LobbyClient_GetSession(type);
+    return session && session->active != session::SessionActive::INACTIVE
+               ? static_cast<int32_t>(session->host.maxClients)
+               : 0;
+  };
+  printf(
+      "[ Connect ] %s: mode %d, game mode %d, lobby mode %d, player limit "
+      "%d, party limit %d, lobby limit %d, map %s, type %s\n",
+      when, static_cast<int32_t>(game::com::Com_SessionMode_GetMode()),
+      static_cast<int32_t>(game::com::Com_SessionMode_GetGameMode()),
+      static_cast<int32_t>(base::LobbyBase_GetMainMode()),
+      static_cast<int32_t>(game::get_com_maxclients()),
+      max_clients(LobbyType::PRIVATE), max_clients(LobbyType::GAME),
+      std::string(game::get_dvar_string("ui_mapname").value_or("")).c_str(),
+      std::string(game::get_dvar_string("ui_gametype").value_or("")).c_str());
+}
+
 void update_server_lobby() {
   static bool requested = false;
   static bool party_sent = false;
   static bool xp_scales_refreshed = false;
+  static bool state_logged = false;
   const game::connstate_t state =
       game::cg::clientUIActives->actives[0].connectionState;
   if (state != game::connstate_t::ACTIVE || !game::com::Com_IsInGame()) {
     requested = false;
     party_sent = false;
     xp_scales_refreshed = false;
+    state_logged = false;
     nat::leave_server_lobby();
     return;
+  }
+  if (!std::exchange(state_logged, true)) {
+    log_mode_state("Playing");
   }
   const bool on_dedi = is_dedi_server(get_connected_server());
   if (cl_connected_to_dedi.get_bool() != on_dedi) {
@@ -468,6 +494,58 @@ bool is_mode_ready(const game::eModes mode) {
          !(game::com::Com_IsRunningUILevel() && workshop::are_xzones_loading());
 }
 
+bool is_in_main_menu() {
+  return game::com::Com_SessionMode_IsMode(game::eModes::COUNT);
+}
+
+// Another mode's lobbies, player limit and map stay behind if we switch right
+// away, and break the match. The game itself always goes through the main menu.
+// Arena is Multiplayer with its own rules.
+bool must_leave_mode(const game::eModes mode) {
+  return !is_in_main_menu() &&
+         (!game::com::Com_SessionMode_IsMode(mode) ||
+          game::com::Com_SessionMode_GetGameMode() == game::eGameModes::LEAGUE);
+}
+
+void fail_connect(const char *reason) {
+  printf("Connect failed: %s\n", reason);
+  toast::show("Connect failed", reason, "t7_icon_connect_overlays");
+}
+
+void leave_mode(const game::eModes mode,
+                const std::function<void()> &callback) {
+  if (!must_leave_mode(mode)) {
+    callback();
+    return;
+  }
+
+  log_mode_state("Leaving");
+  if (!game::com::Com_IsRunningUILevel()) {
+    game::cbuf::Cbuf_AddText(game::LOCAL_CLIENT_0, "disconnect\n");
+  }
+  const std::chrono::steady_clock::time_point deadline =
+      std::chrono::steady_clock::now() + 30s;
+  scheduler::schedule(
+      [=] {
+        if (!must_leave_mode(mode)) {
+          log_mode_state("Left");
+          callback();
+          return scheduler::COND_END;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+          log_mode_state("Could not leave");
+          fail_connect("Go back to the main menu and join again");
+          return scheduler::COND_END;
+        }
+        if (game::com::Com_IsRunningUILevel() &&
+            !workshop::are_xzones_loading()) {
+          call_lobby_vm("LeaveMode");
+        }
+        return scheduler::COND_CONTINUE;
+      },
+      scheduler::pipeline::main, 250ms);
+}
+
 // Calls back once the game has switched to the mode and loaded it, which can be
 // right away
 void with_mode(const game::eModes mode, const std::function<void()> &callback) {
@@ -493,16 +571,36 @@ void with_mode(const game::eModes mode, const std::function<void()> &callback) {
         if (std::chrono::steady_clock::now() < deadline) {
           return scheduler::COND_CONTINUE;
         }
-        const char *reason = !game::com::Com_SessionMode_IsMode(mode)
-                                 ? "Could not switch to the server's mode"
-                             : !are_stats_ready()
-                                 ? "Your stats haven't loaded. Try again."
-                                 : "The game is still loading. Try again.";
-        printf("Connect failed: %s\n", reason);
-        toast::show("Connect failed", reason, "t7_icon_connect_overlays");
+        fail_connect(!game::com::Com_SessionMode_IsMode(mode)
+                         ? "Could not switch to the server's mode"
+                     : !are_stats_ready()
+                         ? "Your stats haven't loaded. Try again."
+                         : "The game is still loading. Try again.");
         return scheduler::COND_END;
       },
       scheduler::pipeline::main, 250ms);
+}
+
+// Friends in our party join the server on their own. Going back to the main
+// menu closes the party, so they have to be on their way first.
+void send_followers(const game::net::netadr_t &addr,
+                    const std::function<void()> &callback) {
+  if (!nat::has_followers()) {
+    callback();
+    return;
+  }
+  nat::send_party_to_server(addr);
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  scheduler::schedule(
+      [=] {
+        if (nat::has_followers() &&
+            std::chrono::steady_clock::now() < deadline) {
+          return scheduler::COND_CONTINUE;
+        }
+        callback();
+        return scheduler::COND_END;
+      },
+      scheduler::pipeline::main, 100ms);
 }
 
 void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
@@ -523,6 +621,7 @@ void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
     const auto connect_direct = [=] {
       // Joining a lobby takes a while, and the menus can switch the mode back
       with_mode(mode, [=] {
+        log_mode_state("Connecting");
         connect_to_lobby(
             game::com::Com_LocalClient_GetControllerIndex(game::LOCAL_CLIENT_0),
             addr, map, type, usermap, mod);
@@ -545,7 +644,18 @@ void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
     } : std::function<void()>(connect_direct));
   };
 
-  with_mode(mode, connect);
+  const auto switch_and_connect = [=] { with_mode(mode, connect); };
+  if (!must_leave_mode(mode)) {
+    switch_and_connect();
+  } else if (is_connecting_to_dedi) {
+    send_followers(addr, [=] { leave_mode(mode, switch_and_connect); });
+  } else if (nat::has_followers()) {
+    // A friend's lobby takes the whole party along, so keep it together. The
+    // game sets up the new mode itself when it joins a lobby.
+    switch_and_connect();
+  } else {
+    leave_mode(mode, switch_and_connect);
+  }
 }
 
 void handle_connect_query_response(const bool success,
