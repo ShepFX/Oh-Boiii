@@ -27,6 +27,7 @@ utils::concurrency::container<film> current_film;
 utils::hook::detour start_hook;
 utils::hook::detour write_hook;
 utils::hook::detour finish_hook;
+utils::hook::detour write_game_state_hook;
 
 const std::filesystem::path &get_folder() {
   static const std::filesystem::path folder =
@@ -140,6 +141,33 @@ void finish_stub(const bool unknown) {
   }
 }
 
+// A film keeps the first game state that is sent, whoever it is for. The game
+// leaves out the client field checksum and version for a bot, and a player
+// watching a film that says version 0 has no client fields, which crashes
+uint64_t write_game_state_stub(const uint64_t a1, const uint64_t a2,
+                               const uint64_t a3, const uint64_t a4,
+                               const uint64_t a5, const uint64_t a6,
+                               uint32_t clientfield_checksum,
+                               uint32_t clientfield_version, const uint64_t a9,
+                               const uint64_t a10, const uint64_t a11,
+                               const uint64_t a12) {
+  if (clientfield_version == 0) {
+    const auto *fields =
+        *reinterpret_cast<const uint8_t *const *>(0x1474BAB18_g);
+    // Both are only known once all the fields are registered
+    if (fields && *reinterpret_cast<const uint32_t *>(fields) == 1) {
+      clientfield_checksum =
+          *reinterpret_cast<const uint32_t *>(fields + 0x38158);
+      clientfield_version =
+          *reinterpret_cast<const uint32_t *>(fields + 0x3815C);
+    }
+  }
+  // The game passes at least eight, the others are passed on in case it's more
+  return write_game_state_hook.invoke<uint64_t>(
+      a1, a2, a3, a4, a5, a6, clientfield_checksum, clientfield_version, a9,
+      a10, a11, a12);
+}
+
 // What a server that crashed left behind can't be played
 void remove_unfinished_films() {
   std::error_code error;
@@ -161,6 +189,7 @@ struct component final : server_component {
     start_hook.create(0x140686140_g, start_stub);
     write_hook.create(0x140676C80_g, write_stub);
     finish_hook.create(0x140671640_g, finish_stub);
+    write_game_state_hook.create(0x140531870_g, write_game_state_stub);
   }
 };
 } // namespace dedicated::films
