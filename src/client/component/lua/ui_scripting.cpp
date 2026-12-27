@@ -1564,17 +1564,6 @@ void lua_cod_luastatemanager_error_stub(const char *error, lua_State *luaVM) {
 
     const char *resolved_stack = error_stack;
 
-    // Suppress known benign nil errors from server_browser scripts
-    if (stack_str.find("Attempt to call a nil value") != std::string::npos &&
-        stack_str.find("server_browser/") != std::string::npos) {
-      const std::string colored =
-          colorize_lua_error("LUI script (suppressed)", error_stack);
-      game::com::Com_Printf(game::consoleChannel_e::CHANNEL_DONT_FILTER,
-                            game::consoleLabel_e::DEFAULT, "%s",
-                            colored.c_str());
-      return;
-    }
-
     const bool is_ui = (*primary_luaVM == luaVM);
     const char *error_loc =
         is_ui ? "LUI script execution error" : "LobbyVM script execution error";
