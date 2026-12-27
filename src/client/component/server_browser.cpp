@@ -172,20 +172,6 @@ void reorder(browser_state &s) {
   s.hold = false;
 }
 
-// Text from a server ends up in our menus, where these characters could show
-// images or buttons
-std::string clean(const std::string &text, const size_t max_length) {
-  std::string result;
-  for (const char c : text) {
-    if (static_cast<unsigned char>(c) >= ' ' && c != '$' && c != '{' &&
-        c != '}') {
-      result.push_back(c);
-    }
-  }
-  result.resize(std::min(result.size(), max_length));
-  return result;
-}
-
 int32_t to_count(const std::string &text) {
   return std::clamp(atoi(text.c_str()), 0, 999);
 }
@@ -197,14 +183,16 @@ std::optional<server> read_server(const std::string &address,
   const int sub_protocol = atoi(info.get("sub_protocol").c_str());
   server result{};
   result.address = address;
-  result.name = clean(info.get("hostname"), 96);
-  result.description = clean(info.get("description"), 256);
-  result.map = clean(info.get("mapname"), 64);
-  result.gametype = utils::string::to_lower(clean(info.get("gametype"), 32));
-  result.mod = clean(info.get("modName"), 64);
+  result.name = clean_text(info.get("hostname"), 128);
+  result.description = clean_text(info.get("description"), 256);
+  result.map = clean_text(info.get("mapname"), 64);
+  result.gametype =
+      utils::string::to_lower(clean_text(info.get("gametype"), 32));
+  result.mod = clean_text(info.get("modName"), 64);
   if (atoi(info.get("protocol").c_str()) != PROTOCOL ||
       (sub_protocol != SUB_PROTOCOL && sub_protocol != SUB_PROTOCOL - 1) ||
-      result.name.empty() || result.map.empty() || result.gametype.empty() ||
+      strip_colors(result.name).empty() || result.map.empty() ||
+      result.gametype.empty() ||
       (result.map == "core_frontend" && info.get("lobby").empty())) {
     return {};
   }
@@ -336,7 +324,7 @@ void list_friends(const uint32_t generation) {
           }
           for (const steam::friend_server &entry : servers) {
             server item = offline_server(entry.address);
-            item.name = clean(entry.name, 96);
+            item.name = clean_text(entry.name, 96);
             item.description = entry.status;
             item.online = entry.joinable;
             add_server(s, from, std::move(item));

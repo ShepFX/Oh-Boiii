@@ -17,6 +17,8 @@
 #include "toast.hpp"
 #include "workshop/workshop.hpp"
 
+#include <server_browser/server_view.hpp>
+
 #include <utils/concurrency.hpp>
 #include <utils/cryptography.hpp>
 #include <utils/hook.hpp>
@@ -663,7 +665,7 @@ void handle_connect_query_response(const bool success,
   };
 
   fastdl::server_content content{};
-  content.server_name = info.get("hostname");
+  content.server_name = server_browser::strip_colors(info.get("hostname"));
   if (!base_uri.empty()) {
     content.base_urls.push_back(base_uri);
   }

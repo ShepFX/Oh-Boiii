@@ -87,6 +87,9 @@ struct names {
 };
 
 std::string strip_colors(std::string_view text);
+// Text from a server ends up in our menus, where codes other than colors could
+// show images or buttons
+std::string clean_text(std::string_view text, size_t max_length);
 
 // Whether a server is on this tab at all, whatever the filters say
 bool is_on_tab(const server &server, const query &query);
