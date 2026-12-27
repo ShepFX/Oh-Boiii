@@ -1,5 +1,7 @@
 #include <std_include.hpp>
 
+#include "fsr/fsr.hpp"
+
 #include <game/utils.hpp>
 #include <loader/component_loader.hpp>
 
@@ -96,10 +98,9 @@ bool can_flip(const DXGI_SWAP_CHAIN_DESC &desc) {
 
 // The game presents through the desktop compositor in windowed and borderless,
 // which delays every frame to the next refresh and repeats or drops frames
-HRESULT STDMETHODCALLTYPE create_swap_chain_stub(IDXGIFactory *factory,
-                                                 IUnknown *device,
-                                                 DXGI_SWAP_CHAIN_DESC *desc,
-                                                 IDXGISwapChain **swap_chain) {
+HRESULT make_swap_chain(IDXGIFactory *factory, IUnknown *device,
+                        DXGI_SWAP_CHAIN_DESC *desc,
+                        IDXGISwapChain **swap_chain) {
   if (desc == nullptr || !can_flip(*desc)) {
     return create_swap_chain_hook.invoke<HRESULT>(factory, device, desc,
                                                   swap_chain);
@@ -119,6 +120,17 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_stub(IDXGIFactory *factory,
                                                   swap_chain);
   }
   hook_swap_chain(*swap_chain);
+  return result;
+}
+
+HRESULT STDMETHODCALLTYPE create_swap_chain_stub(IDXGIFactory *factory,
+                                                 IUnknown *device,
+                                                 DXGI_SWAP_CHAIN_DESC *desc,
+                                                 IDXGISwapChain **swap_chain) {
+  const HRESULT result = make_swap_chain(factory, device, desc, swap_chain);
+  if (SUCCEEDED(result) && swap_chain && *swap_chain) {
+    fsr::attach(*swap_chain);
+  }
   return result;
 }
 

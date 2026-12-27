@@ -4,6 +4,7 @@
 #include <loader/component_loader.hpp>
 
 #include "downloads_ui.hpp"
+#include "fsr/fsr.hpp"
 #include "gpu.hpp"
 #include "workshop/workshop.hpp"
 
@@ -391,6 +392,7 @@ void draw_overlay(IDXGISwapChain *swap_chain) {
 HRESULT __stdcall present_stub(IDXGISwapChain *swap_chain, UINT sync_interval,
                                UINT flags) {
   draw_overlay(swap_chain);
+  fsr::end_frame(swap_chain);
   return present_hook.invoke<HRESULT>(swap_chain, sync_interval, flags);
 }
 
