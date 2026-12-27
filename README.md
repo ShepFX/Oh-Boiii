@@ -46,6 +46,18 @@ when it starts.
 To update, replace `oh-boiii.exe` with the one from the newest release. The
 client doesn't update itself.
 
+### Discord status on Linux
+
+Proton doesn't pass the Discord status on unless you tell it to. You need
+Proton-CachyOS 11.0-20260519 or newer, or GE-Proton 11-1 or newer.
+
+- **Steam:** put `PROTON_DISCORD_BRIDGE=1 %command%` in the game's launch
+  options.
+- **Lutris or Heroic:** add an environment variable named
+  `PROTON_DISCORD_BRIDGE` with the value `1`.
+
+Open Discord before you start the game.
+
 ## Joining a server
 
 Open the server browser and pick a server, or open the console with `~` and
