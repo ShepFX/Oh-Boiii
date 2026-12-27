@@ -1,6 +1,6 @@
 Fonts bundled with the launcher
 
-Barlow and Barlow Condensed: Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+Barlow Condensed: Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
 Noto Sans: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
 symbols.woff2 is a small selection of symbols taken from:
   Copyright 2013 Google LLC
