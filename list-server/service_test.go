@@ -1,0 +1,305 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type sent struct {
+	to   netip.AddrPort
+	text string
+}
+
+type harness struct {
+	*service
+	t   *testing.T
+	now time.Time
+	out []sent
+}
+
+func newHarness(t *testing.T) *harness {
+	h := &harness{t: t, now: time.Unix(1_800_000_000, 0)}
+	h.service = newService(func(to netip.AddrPort, packet []byte) {
+		h.out = append(h.out, sent{to, string(packet)})
+	}, slog.New(slog.DiscardHandler))
+	return h
+}
+
+func addr(text string) netip.AddrPort { return netip.MustParseAddrPort(text) }
+
+// packet delivers one packet and returns what the service sent because of it.
+func (h *harness) packet(from, body string) []sent {
+	h.out = nil
+	h.handle(addr(from), []byte("\xff\xff\xff\xff"+body), h.now)
+	return h.out
+}
+
+func (h *harness) expect(got []sent, want ...sent) {
+	h.t.Helper()
+	for i := range want {
+		want[i].text = "\xff\xff\xff\xff" + want[i].text
+	}
+	if !slices.Equal(got, want) {
+		h.t.Fatalf("sent %+v, want %+v", got, want)
+	}
+}
+
+func infoReply(challenge string, protocol, clients, slots int) string {
+	return fmt.Sprintf("infoResponse\n\\challenge\\%s\\gamename\\T7\\hostname\\A server\\clients\\%d\\sv_maxclients\\%d\\protocol\\%d",
+		challenge, clients, slots, protocol)
+}
+
+func (h *harness) register(from string, protocol, clients, slots int) {
+	h.t.Helper()
+	out := h.packet(from, "heartbeat T7")
+	if len(out) != 1 {
+		h.t.Fatalf("heartbeat got %d replies", len(out))
+	}
+	challenge, ok := strings.CutPrefix(out[0].text, "\xff\xff\xff\xffgetinfo ")
+	if !ok {
+		h.t.Fatalf("heartbeat got %q", out[0].text)
+	}
+	h.packet(from, infoReply(challenge, protocol, clients, slots))
+}
+
+func (h *harness) list(from, request string) []string {
+	h.t.Helper()
+	var servers []string
+	out := h.packet(from, request)
+	for i, reply := range out {
+		part, last := parseServerList([]byte(reply.text))
+		if last != (i == len(out)-1) {
+			h.t.Fatalf("packet %d of %d: last = %v", i+1, len(out), last)
+		}
+		if len(reply.text) > maxPacket {
+			h.t.Fatalf("packet of %d bytes", len(reply.text))
+		}
+		for _, server := range part {
+			servers = append(servers, server.String())
+		}
+	}
+	slices.Sort(servers)
+	return servers
+}
+
+const viewer = "203.0.113.200:3074"
+
+func TestServerIsListedOnlyAfterAnsweringItsChallenge(t *testing.T) {
+	h := newHarness(t)
+	h.packet("203.0.113.1:27017", infoReply("0123456789abcdef", 8, 0, 18))
+	if got := h.list(viewer, "getservers T7 8 full empty"); len(got) != 0 {
+		t.Fatalf("forged server listed: %v", got)
+	}
+	h.register("203.0.113.1:27017", 8, 0, 18)
+	if got := h.list(viewer, "getservers T7 8 full empty"); !slices.Equal(got, []string{"203.0.113.1:27017"}) {
+		t.Fatalf("listed %v", got)
+	}
+}
+
+func TestChallengeBelongsToOneAddress(t *testing.T) {
+	h := newHarness(t)
+	out := h.packet("203.0.113.1:27017", "heartbeat T7")
+	challenge := strings.TrimPrefix(out[0].text, "\xff\xff\xff\xffgetinfo ")
+	h.packet("203.0.113.2:27017", infoReply(challenge, 8, 0, 18))
+	h.now = h.now.Add(3 * challengeWindow)
+	h.packet("203.0.113.1:27017", infoReply(challenge, 8, 0, 18))
+	if len(h.servers) != 0 {
+		t.Fatalf("listed %v", h.servers)
+	}
+}
+
+func TestListFilters(t *testing.T) {
+	h := newHarness(t)
+	h.register("203.0.113.1:27017", 8, 0, 18)
+	h.register("203.0.113.2:27017", 8, 5, 18)
+	h.register("203.0.113.3:27017", 8, 18, 18)
+	h.register("203.0.113.4:27017", 7, 5, 18)
+	for request, want := range map[string][]string{
+		"getservers T7 8 full empty": {"203.0.113.1:27017", "203.0.113.2:27017", "203.0.113.3:27017"},
+		"getservers T7 8 full":       {"203.0.113.2:27017", "203.0.113.3:27017"},
+		"getservers T7 8 empty":      {"203.0.113.1:27017", "203.0.113.2:27017"},
+		"getservers T7 7":            {"203.0.113.4:27017"},
+		"getservers IW4 8 empty":     nil,
+	} {
+		if got := h.list(viewer, request); !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", request, got, want)
+		}
+	}
+}
+
+func TestLongListIsSplitWithoutLoss(t *testing.T) {
+	h := newHarness(t)
+	for i := range 500 {
+		h.register(fmt.Sprintf("198.51.%d.%d:27017", i/250, i%250+1), 8, 0, 18)
+	}
+	if got := h.list(viewer, "getservers T7 8 full empty"); len(slices.Compact(got)) != 500 {
+		t.Fatalf("listed %d servers", len(got))
+	}
+}
+
+func TestQuietServerIsDropped(t *testing.T) {
+	h := newHarness(t)
+	h.register("203.0.113.1:27017", 8, 0, 18)
+	h.now = h.now.Add(serverLifetime)
+	h.expire(h.now)
+	if len(h.servers) != 1 {
+		t.Fatal("dropped too early")
+	}
+	h.now = h.now.Add(time.Second)
+	h.expire(h.now)
+	if len(h.servers) != 0 {
+		t.Fatal("still listed")
+	}
+}
+
+func TestServersPerAddressAreCapped(t *testing.T) {
+	h := newHarness(t)
+	for i := range maxServersPerIP + 5 {
+		h.register(fmt.Sprintf("203.0.113.1:%d", 27017+i), 8, 0, 18)
+	}
+	if len(h.servers) != maxServersPerIP {
+		t.Fatalf("listed %d", len(h.servers))
+	}
+}
+
+func TestListRequestsAreLimitedPerAddress(t *testing.T) {
+	h := newHarness(t)
+	answered := 0
+	for range 50 {
+		answered += len(h.packet(viewer, "getservers T7 8 full empty"))
+	}
+	if answered != 10 {
+		t.Fatalf("answered %d", answered)
+	}
+	if len(h.packet("203.0.113.201:3074", "getservers T7 8 full empty")) != 1 {
+		t.Fatal("another player was limited too")
+	}
+	h.now = h.now.Add(time.Second)
+	if len(h.packet(viewer, "getservers T7 8 full empty")) != 1 {
+		t.Fatal("allowance did not come back")
+	}
+}
+
+const (
+	host  = "203.0.113.10:3074"
+	guest = "203.0.113.20:3074"
+	token = "0123456789abcdef"
+)
+
+func TestJoinIntroducesBothPlayers(t *testing.T) {
+	h := newHarness(t)
+	h.expect(h.packet(guest, "privJoin "+token), sent{addr(guest), "privReject " + token})
+	h.expect(h.packet(host, "privRegister "+token+" 192.168.1.5:3074"), sent{addr(host), "privRegisterAck " + host})
+	h.expect(h.packet(guest, "privJoin "+token+" 192.168.1.9:3074"),
+		sent{addr(guest), "privPeer " + token + " " + host},
+		sent{addr(host), "privPeer " + token + " " + guest})
+
+	sameRouter := "203.0.113.10:4000"
+	h.expect(h.packet(sameRouter, "privJoin "+token+" 192.168.1.9:3074"),
+		sent{addr(sameRouter), "privPeer " + token + " " + host + " 192.168.1.5:3074"},
+		sent{addr(host), "privPeer " + token + " " + sameRouter + " 192.168.1.9:3074"})
+}
+
+func TestLocalAddressMustBePrivate(t *testing.T) {
+	h := newHarness(t)
+	h.packet(host, "privRegister "+token+" 8.8.8.8:3074")
+	h.expect(h.packet("203.0.113.10:4000", "privJoin "+token+" 1.1.1.1:3074"),
+		sent{addr("203.0.113.10:4000"), "privPeer " + token + " " + host},
+		sent{addr(host), "privPeer " + token + " 203.0.113.10:4000"})
+}
+
+func TestLiveEntriesCannotBeTakenOver(t *testing.T) {
+	h := newHarness(t)
+	h.packet(host, "privRegister "+token)
+	h.packet(host, "friendPublish 1 42 "+token)
+	h.expect(h.packet(guest, "privRegister "+token))
+	h.packet(guest, "friendPublish 1 42 -")
+	h.expect(h.packet(guest, "friendLookup 1 aaaaaaaa 42"),
+		sent{addr(guest), "friendPresence 1 aaaaaaaa 42 " + token + " " + host})
+}
+
+func TestFriendLookup(t *testing.T) {
+	h := newHarness(t)
+	lookup := func() []sent { return h.packet(guest, "friendLookup 1 aaaaaaaa 42 192.168.1.9:3074") }
+	h.expect(lookup(), sent{addr(guest), "friendOffline 1 aaaaaaaa 42"})
+	h.packet(host, "friendPublish 1 42 - 192.168.1.5:3074")
+	h.expect(lookup(), sent{addr(guest), "friendOnline 1 aaaaaaaa 42"})
+	h.packet(host, "friendPublish 1 42 "+token)
+	h.expect(lookup(), sent{addr(guest), "friendPresence 1 aaaaaaaa 42 " + token + " " + host})
+	h.now = h.now.Add(playerLifetime + time.Second)
+	h.expect(lookup(), sent{addr(guest), "friendOffline 1 aaaaaaaa 42"})
+}
+
+func TestInvite(t *testing.T) {
+	h := newHarness(t)
+	h.expect(h.packet(guest, "friendInvite 1 42 7 Someone"))
+	h.packet(guest, "friendPublish 1 7 -")
+	h.expect(h.packet(guest, "friendInvite 1 42 7 Someone"), sent{addr(guest), "friendInviteFailed 42"})
+	h.packet(host, "friendPublish 1 42 -")
+	h.expect(h.packet(guest, "friendInvite 1 42 7 Some\none Else"), sent{addr(host), "friendInvite 1 7 Someone Else"})
+	h.expect(h.packet("203.0.113.99:3074", "friendInvite 1 42 7 Impostor"))
+}
+
+func FuzzHandle(f *testing.F) {
+	for _, seed := range []string{"heartbeat T7", "getservers T7 8 full empty", "infoResponse\n\\challenge\\x",
+		"privRegister " + token + " 192.168.1.5:3074", "friendInvite 1 42 7 name", "\\", " ", ""} {
+		f.Add([]byte("\xff\xff\xff\xff" + seed))
+	}
+	f.Fuzz(func(t *testing.T, packet []byte) {
+		h := newHarness(t)
+		h.handle(addr(host), packet, h.now)
+	})
+}
+
+// Plays a game server and a player over real sockets.
+func TestOverTheNetwork(t *testing.T) {
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := conn.LocalAddr().String()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serveOn(ctx, conn, slog.New(slog.DiscardHandler)) }()
+
+	game, err := net.Dial("udp4", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer game.Close()
+	game.SetDeadline(time.Now().Add(5 * time.Second))
+	fmt.Fprint(game, "\xff\xff\xff\xffheartbeat T7")
+	buffer := make([]byte, 2048)
+	size, err := game.Read(buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenge := strings.TrimPrefix(string(buffer[:size]), "\xff\xff\xff\xffgetinfo ")
+	fmt.Fprint(game, "\xff\xff\xff\xff"+infoReply(challenge, 8, 0, 18))
+
+	servers, err := queryServers(target)
+	if err != nil || len(servers) != 1 || servers[0].String() != game.LocalAddr().String() {
+		t.Fatalf("got %v, %v", servers, err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListWireFormat(t *testing.T) {
+	packets := buildServerList([]netip.AddrPort{addr("1.2.3.4:27017")})
+	want := "\xff\xff\xff\xffgetserversResponse\n\\\x01\x02\x03\x04" +
+		string(binary.BigEndian.AppendUint16(nil, 27017)) + "\\EOT\x00\x00\x00"
+	if len(packets) != 1 || string(packets[0]) != want {
+		t.Fatalf("got %q", packets)
+	}
+}
