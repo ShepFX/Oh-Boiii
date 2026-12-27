@@ -410,28 +410,23 @@ struct IssuedChallenge {
               .count();
       return now_ms - time < CHALLENGE_EVICT_MS;
     }
-    return true;
+    return false;
   }
 
   [[nodiscard]] bool stale() const noexcept { return !valid(); }
 
-  void refresh() noexcept {
+  // Keeps a challenge that is still valid, so one a client is about to sign
+  // isn't replaced, but gives the client the full time to use it
+  void issue() noexcept {
     if (stale()) {
       utils::cryptography::random::get_data(reinterpret_cast<void *>(challenge),
                                             std::size(challenge));
-      time = static_cast<uint64_t>(
-          std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::system_clock::now().time_since_epoch())
-              .count());
       initialized = true;
     }
-  }
-
-  static IssuedChallenge generate() noexcept {
-    IssuedChallenge result;
-    result.refresh();
-
-    return result;
+    time = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
   }
 };
 
@@ -439,16 +434,35 @@ typedef concurrent_hash_map<game::net::netadr_t, IssuedChallenge>
     challengeMap_t;
 static challengeMap_t issued_challenges = {};
 
-thread_local challenge_t challenge_buf = {0};
-const challenge_t &get_challenge(const game::net::netadr_t &target) {
+// Local players on one PC share the challenge the first of them asked for, so
+// they have to share its entry too
+game::net::netadr_t challenge_owner(game::net::netadr_t address) {
+  address.localNetID = game::net::netsrc_t::SERVER;
+  return address;
+}
+
+void issue_challenge(const game::net::netadr_t &target,
+                     challenge_t &challenge) {
+  const game::net::netadr_t owner = challenge_owner(target);
   while (issued_challenges.try_emplace_l(
-      target, [](concurrent_hash_map<game::net::netadr_t,
-                                     IssuedChallenge>::value_type &v) {
-        v.second.refresh();
-        memcpy(challenge_buf, &v.second.challenge, std::size(challenge_buf));
+      owner, [&challenge](challengeMap_t::value_type &v) {
+        v.second.issue();
+        memcpy(challenge, v.second.challenge, std::size(challenge));
       })) {
   }
-  return challenge_buf;
+}
+
+bool find_challenge(const game::net::netadr_t &target, challenge_t &challenge) {
+  bool found = false;
+  issued_challenges.if_contains(
+      challenge_owner(target),
+      [&challenge, &found](const challengeMap_t::value_type &v) {
+        if (v.second.valid()) {
+          memcpy(challenge, v.second.challenge, std::size(challenge));
+          found = true;
+        }
+      });
+  return found;
 }
 
 void send_challenge(const game::net::netadr_t &addr,
@@ -466,7 +480,8 @@ void send_challenge(const game::net::netadr_t &addr,
   memcpy(challenge_response_buf, CHALLENGE_RESPONSE_COMMAND_PREFIX,
          std::size(CHALLENGE_RESPONSE_COMMAND_PREFIX));
 
-  const challenge_t &challenge = get_challenge(addr);
+  challenge_t challenge = {0};
+  issue_challenge(addr, challenge);
 
 #ifndef NDEBUG
   const std::string hex_challenge_resp = utils::string::hexdump(
@@ -511,8 +526,10 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
   std::string signature_serialized_str = buffer.read_string();
   key.deserialize(&key_ser);
 
-  if (!utils::cryptography::ecc::verify_message<CHALLENGE_LENGTH>(
-          key, get_challenge(target), signature_serialized_str)) {
+  challenge_t challenge = {0};
+  if (!find_challenge(target, challenge) ||
+      !utils::cryptography::ecc::verify_message<CHALLENGE_LENGTH>(
+          key, challenge, signature_serialized_str)) {
 
     network::send(target, "error", "Bad signature");
     return;
@@ -560,7 +577,12 @@ void handle_connect_packet_fragment(const game::net::netadr_t &target,
     if (game::fragment_handler::handle(target, buffer, final_packet)) {
       scheduler::once(
           [t = target, p = std::move(final_packet), client_num = client_num] {
-            dispatch_connect_packet(t, p, client_num);
+            // Anyone can send this packet, and reading a malformed one throws
+            try {
+              dispatch_connect_packet(t, p, client_num);
+            } catch (const std::exception &) {
+              network::send(t, "error", "Bad connect data");
+            }
           },
           scheduler::pipeline::server);
     }
