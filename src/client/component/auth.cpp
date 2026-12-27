@@ -3,6 +3,7 @@
 #include <loader/component_loader.hpp>
 
 #include "auth.hpp"
+#include "bans.hpp"
 #include "command.hpp"
 #include "network.hpp"
 #include "party.hpp"
@@ -233,6 +234,13 @@ void set_challenge(const game::net::netadr_t &target,
            std::min<size_t>(std::size(latest_challenge), data.size()));
   }
 
+  // Servers that use hardware IDs add their offer after the challenge
+  std::string offer{};
+  if (data.size() > CHALLENGE_LENGTH) {
+    offer.assign(data.begin() + CHALLENGE_LENGTH, data.end());
+  }
+  bans::set_server_offer(target, offer);
+
   for (game::LocalClientNum_t local_client_idx = game::LOCAL_CLIENT_0;
        local_client_idx < game::LOCAL_CLIENT_COUNT; local_client_idx++) {
 
@@ -247,6 +255,7 @@ void set_challenge(const game::net::netadr_t &target,
 }
 
 std::string serialize_connect_data(game::ControllerIndex_t controllerIndex,
+                                   const game::net::netadr_t &server,
                                    const char *data, const int length) {
 
   std::string challenge;
@@ -271,6 +280,12 @@ std::string serialize_connect_data(game::ControllerIndex_t controllerIndex,
 
   buffer.write_string(data);
 
+  // Last, as servers that don't use hardware IDs don't read this far
+  const std::string hardware_id = bans::get_sealed_hardware_id(server);
+  if (!hardware_id.empty()) {
+    buffer.write_string(hardware_id);
+  }
+
   return buffer.move_buffer();
 }
 
@@ -280,7 +295,7 @@ bool send_fragmented_connect_packet(game::ControllerIndex_t controllerIndex,
                                     const char *data, const int length) {
 
   const std::string connect_data =
-      serialize_connect_data(controllerIndex, data, length);
+      serialize_connect_data(controllerIndex, *adr, data, length);
   game::fragment_handler::fragment_data(
       connect_data.data(), connect_data.size(),
       [&](const utils::byte_buffer &buffer) {
@@ -473,29 +488,26 @@ void send_challenge(const game::net::netadr_t &addr,
       '\xFF', '\xFF', '\xFF', '\xFF', 'g', 'e', 't', 'C', 'h',
       'a',    'l',    'l',    'e',    'n', 'g', 'e', 'R', 'e',
       's',    'p',    'o',    'n',    's', 'e', ' '};
-  constexpr size_t CHALLENGE_RESPONSE_BUF_LEN =
-      std::size(CHALLENGE_RESPONSE_COMMAND_PREFIX) + sizeof(challenge_t);
-
-  str<CHALLENGE_RESPONSE_BUF_LEN> challenge_response_buf;
-  memcpy(challenge_response_buf, CHALLENGE_RESPONSE_COMMAND_PREFIX,
-         std::size(CHALLENGE_RESPONSE_COMMAND_PREFIX));
 
   challenge_t challenge = {0};
   issue_challenge(addr, challenge);
 
+  std::string response(CHALLENGE_RESPONSE_COMMAND_PREFIX,
+                       std::size(CHALLENGE_RESPONSE_COMMAND_PREFIX));
+  response.append(reinterpret_cast<const char *>(challenge),
+                  std::size(challenge));
+  // Clients that don't know about hardware IDs only read the challenge
+  response.append(bans::get_offer());
+
 #ifndef NDEBUG
-  const std::string hex_challenge_resp = utils::string::hexdump(
-      challenge_response_buf, std::size(challenge_response_buf));
+  const std::string hex_challenge_resp =
+      utils::string::hexdump(response.data(), response.size());
   game::net::netadr_str_t addr_buf = {0};
   game::trace("[Auth][Challenge] sending challenge to {}: \"{}\"",
               addr.toString(addr_buf).buf, hex_challenge_resp.c_str());
 #endif
 
-  memcpy(&challenge_response_buf[std::size(CHALLENGE_RESPONSE_COMMAND_PREFIX)],
-         challenge, std::size(challenge));
-
-  network::send_data(addr, challenge_response_buf,
-                     std::size(challenge_response_buf));
+  network::send_data(addr, response);
 }
 
 void evict_stale_challenges() {
@@ -538,6 +550,10 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
   const profile_infos::profile_info info(buffer);
 
   const std::string connect_data = buffer.read_string();
+  const std::optional<std::string> hardware_id =
+      buffer.get_remaining_size() > 0
+          ? bans::open_hardware_id(buffer.read_string())
+          : std::nullopt;
   const command::params_sv params(connect_data);
 
   if (params.size() < 2) {
@@ -560,6 +576,13 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
     network::send(target, "error", "Bad name");
     return;
   }
+
+  const std::string refusal = bans::get_refusal(xuid, hardware_id);
+  if (!refusal.empty()) {
+    network::send(target, "error", refusal);
+    return;
+  }
+  bans::remember_player(xuid, hardware_id);
 
   profile_infos::add_and_distribute_profile_info(target, xuid, info);
 

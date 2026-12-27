@@ -399,6 +399,12 @@ std::string compute(const std::string &data, bool hex = false);
 std::string compute(const uint8_t *data, size_t length, bool hex = false);
 } // namespace sha512
 
+namespace pbkdf2_sha256 {
+// Empty if it fails
+std::string compute(const std::string &password, const std::string &salt,
+                    int rounds, size_t length);
+} // namespace pbkdf2_sha256
+
 namespace base64 {
 std::string encode(const uint8_t *data, size_t len);
 std::string encode(const std::string &data);
