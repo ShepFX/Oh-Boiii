@@ -33,6 +33,7 @@
 
 #include <CommCtrl.h>
 #include <dbghelp.h>
+#include <tlhelp32.h>
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "dbghelp.lib")
 
@@ -815,12 +816,23 @@ constexpr std::chrono::seconds FREEZE_TIME = 30s;
 std::atomic<uint32_t> frame_count{0};
 std::atomic<DWORD> frame_thread_id{0};
 
-void report_freeze() {
-  const HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT,
-                                   FALSE, frame_thread_id);
+std::string describe_thread(const DWORD id) {
+  std::array<DWORD64, 24> frames{};
+  size_t count = 0;
+  std::string name;
+
+  const HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
+                                       THREAD_QUERY_LIMITED_INFORMATION,
+                                   FALSE, id);
   if (thread != nullptr) {
-    std::array<DWORD64, 16> frames{};
-    size_t count = 0;
+    PWSTR description = nullptr;
+    if (SUCCEEDED(GetThreadDescription(thread, &description))) {
+      name = utils::string::convert(std::wstring(description));
+      LocalFree(description);
+    }
+
+    // Nothing may allocate until the thread runs again, as it can be holding
+    // the heap's lock
     CONTEXT context{};
     context.ContextFlags = CONTEXT_FULL;
     if (SuspendThread(thread) != static_cast<DWORD>(-1)) {
@@ -843,24 +855,51 @@ void report_freeze() {
       ResumeThread(thread);
     }
     CloseHandle(thread);
-
-    std::string text = std::format(
-        "The game has not finished a frame for {} seconds, so it is frozen. "
-        "Main thread stack:",
-        FREEZE_TIME.count());
-    for (size_t i = 0; i < count; ++i) {
-      text +=
-          "\n" +
-          format_frame(resolve_address(reinterpret_cast<void *>(frames[i])), i);
-    }
-
-    exception_log(true, "[Freeze] %s", text.c_str());
-    console::print("^1[Freeze] " + text + "\n");
-    utils::io::write_file((game::get_appdata_path() / "minidumps" /
-                           ("freeze-" + get_timestamp() + ".txt"))
-                              .string(),
-                          text, false);
   }
+
+  std::string text = std::format("Thread {} \"{}\":", id, name);
+  for (size_t i = 0; i < count; ++i) {
+    text += "\n" + format_frame(
+                       resolve_address(reinterpret_cast<void *>(frames[i])), i);
+  }
+  return text;
+}
+
+std::vector<DWORD> find_other_threads() {
+  std::vector<DWORD> ids;
+  const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  if (snapshot != INVALID_HANDLE_VALUE) {
+    THREADENTRY32 entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL found = Thread32First(snapshot, &entry); found;
+         found = Thread32Next(snapshot, &entry)) {
+      if (entry.th32OwnerProcessID == GetCurrentProcessId() &&
+          entry.th32ThreadID != GetCurrentThreadId() &&
+          entry.th32ThreadID != frame_thread_id) {
+        ids.push_back(entry.th32ThreadID);
+      }
+      entry.dwSize = sizeof(entry);
+    }
+    CloseHandle(snapshot);
+  }
+  return ids;
+}
+
+void report_freeze() {
+  std::string text = std::format(
+      "The game has not finished a frame for {} seconds, so it is frozen. "
+      "Main thread stack:\n{}",
+      FREEZE_TIME.count(), describe_thread(frame_thread_id));
+  exception_log(true, "[Freeze] %s", text.c_str());
+
+  // The main thread is often only waiting for one of the others
+  for (const DWORD id : find_other_threads()) {
+    text += "\n\n" + describe_thread(id);
+  }
+  utils::io::write_file((game::get_appdata_path() / "minidumps" /
+                         ("freeze-" + get_timestamp() + ".txt"))
+                            .string(),
+                        text, false);
 }
 
 void watch_for_freezes() {
