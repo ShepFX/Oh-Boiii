@@ -1,4 +1,5 @@
--- Adds a Cancel button to the loading screen.
+-- Adds a Cancel button to the loading screen, and shows the map's picture when its
+-- intro video ends before the match is ready.
 --
 -- The loading menu already exists when UI scripts run, so the button is added to
 -- it directly. UI scripts run twice per match: once while loading, and again
@@ -19,6 +20,8 @@ local TEXT_LEFT = 12
 local TEXT_RIGHT = 284
 
 local FOCUS_TWEEN_MS = 50
+
+local VIDEO_POLL_MS = 100
 
 local MAX_SCANNED_ELEMENTS = 200
 local MAX_SCAN_DEPTH = 2
@@ -299,6 +302,40 @@ local function addCancelButton(menu, controller)
   end
 end
 
+-- The menu shows either the video or the picture, so nothing is left once the
+-- video ends
+local function addPictureAfterVideo(menu)
+  local image = CoD.GetMapValue(Engine.GetCurrentMap(), "loadingImage")
+  if not image or image == "" then
+    return
+  end
+
+  local videoSeen = false
+  menu.afterVideoTimer = LUI.UITimer.newElementTimer(VIDEO_POLL_MS, false, function()
+    if Engine.IsCinematicPlaying() then
+      videoSeen = true
+    elseif videoSeen and not menu.afterVideoPicture then
+      local picture = LUI.UIImage.new()
+      picture:setLeftRight(false, false, -640, 640)
+      picture:setTopBottom(false, false, -360, 360)
+      picture:setPriority(900) -- below the Cancel button
+      picture:setImage(RegisterImage(image))
+      menu:addElement(picture)
+      menu.afterVideoPicture = picture
+    end
+  end)
+  menu:addElement(menu.afterVideoTimer)
+end
+
+local function removePictureAfterVideo(menu)
+  menu.afterVideoTimer:close()
+  menu.afterVideoTimer = nil
+  if menu.afterVideoPicture then
+    menu.afterVideoPicture:close()
+    menu.afterVideoPicture = nil
+  end
+end
+
 local function findLoadingMenus(element, depth, found, count)
   local child = element:getFirstChild()
   while child and count.n < MAX_SCANNED_ELEMENTS do
@@ -333,6 +370,13 @@ local function update()
         if not ok then
           menu.cancelButtonFailed = true
         end
+      end
+
+      -- Still there from the first run, so this is the first snapshot run
+      if menu.afterVideoTimer then
+        removePictureAfterVideo(menu)
+      else
+        pcall(addPictureAfterVideo, menu)
       end
     end
 
