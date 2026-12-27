@@ -75,7 +75,9 @@ std::string clean_name(const std::string &name,
 // asking. It's often someone's real name, so it doesn't count as chosen.
 bool is_old_default(const std::string &name) {
   const std::string windows_name = utils::nt::get_user_name();
-  return name == "Unknown Soldier" || name == clean_name(windows_name) ||
+  // Proton calls every user "steamuser"
+  return name == "Unknown Soldier" || name == "steamuser" ||
+         name == clean_name(windows_name) ||
          name == clean_name(windows_name, max_typed_name_length);
 }
 
