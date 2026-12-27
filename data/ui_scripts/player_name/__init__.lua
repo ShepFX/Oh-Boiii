@@ -13,14 +13,21 @@ local OVERLAY = "ChoosePlayerName"
 local POLL_MS = 250
 local KEYBOARD_TYPE = "KEYBOARD_TYPE_SERVER_FILTER_KEYWORDS"
 
+local controller = Engine.GetPrimaryController()
+-- The menus are on the first one. The others are for players in a match.
+local ROOT_NAMES = { "UIRootFull", "UIRoot" .. controller }
+
 -- The lobby, once nothing else is in front of it
-local function findLobby(root)
-  local child = root:getFirstChild()
-  while child do
-    if child.menuName == "Lobby" and not child.occludedBy then
-      return child
+local function findLobby()
+  for _, name in ipairs(ROOT_NAMES) do
+    local root = LUI.roots[name]
+    local child = root and root:getFirstChild()
+    while child do
+      if child.menuName == "Lobby" and not child.occludedBy then
+        return child
+      end
+      child = child:getNextSibling()
     end
-    child = child:getNextSibling()
   end
   return nil
 end
@@ -93,21 +100,47 @@ local function openPrompt(lobby, controller)
   end)
 end
 
-local controller = Engine.GetPrimaryController()
-local root = LUI.roots["UIRoot" .. controller]
-if root and not root.playerNamePromptInstalled then
-  root.playerNamePromptInstalled = true
-  local timer
-  timer = LUI.UITimer.newElementTimer(POLL_MS, false, function()
-    local lobby = findLobby(root)
+local asked = false
+
+local function startTimer(root)
+  if root.playerNameTimer then
+    root.playerNameTimer:close()
+  end
+  root.playerNameTimer = LUI.UITimer.newElementTimer(POLL_MS, false, function()
+    if asked then
+      root.playerNameTimer:close()
+      return
+    end
+    local lobby = findLobby()
     if not lobby then
       return
     end
-    timer:close()
+    asked = true
+    root.playerNameTimer:close()
     local ok, err = pcall(openPrompt, lobby, controller)
     if not ok then
       Engine.PrintInfo(Enum.consoleLabel.LABEL_DEFAULT, "Could not ask for a name: " .. tostring(err) .. "\n")
     end
   end)
-  root:addElement(timer)
+  root:addElement(root.playerNameTimer)
+end
+
+for _, name in ipairs(ROOT_NAMES) do
+  local root = LUI.roots[name]
+  if root and not root.playerNamePromptInstalled then
+    root.playerNamePromptInstalled = true
+    startTimer(root)
+
+    -- This builds the root again, without what others added to it
+    local previousHandler = root.m_eventHandlers and root.m_eventHandlers.debug_reload
+    if previousHandler then
+      root:registerEventHandler("debug_reload", function(element, event)
+        local result = previousHandler(element, event)
+        if not asked then
+          startTimer(root)
+        end
+        return result
+      end)
+    end
+  end
 end
