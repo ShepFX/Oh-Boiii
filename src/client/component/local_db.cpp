@@ -141,6 +141,16 @@ bool set_item(uint32_t item_id, uint32_t quantity, uint32_t expire_time,
   return false;
 }
 
+bool clear() {
+  return transaction([] {
+    db->remove_all<balance_row>();
+    db->remove_all<item_row>();
+    balances.clear();
+    items.clear();
+    return true;
+  });
+}
+
 bool transaction(const transactionBody_t &body) {
   std::scoped_lock _(db_mutex);
   load();

@@ -429,22 +429,7 @@ DataSources.BoiiiQuickSettingsXpBar = DataSourceHelpers.ListSetup("BoiiiQuickSet
     )
   end
 
-  local function scale()
-    return {
-      { option = "1x", value = 1, default = true },
-      { option = "2x", value = 2 },
-      { option = "3x", value = 3 },
-    }
-  end
-
   return {
-    setting("XP Scale", "XP earned in Multiplayer and Zombies matches you host.", "boiii_xpScale", scale()),
-    setting(
-      "Weapon XP Scale",
-      "Weapon XP earned in Multiplayer and Zombies matches you host.",
-      "boiii_gunXpScale",
-      scale()
-    ),
     setting("XP Bar", "Show an XP progress bar in Multiplayer and Zombies.", "boiii_xpBar", {
       { option = "MENU_DISABLED", value = 0, default = true },
       { option = "MENU_ENABLED", value = 1 },
@@ -481,7 +466,6 @@ DataSources.BoiiiQuickSettingsTabs = DataSourceHelpers.ListSetup("BoiiiQuickSett
 
   return {
     { models = { tabIcon = CoD.buttonStrings.shoulderl }, properties = { m_mouseDisabled = true } },
-    tab("STATS", "MPStatsSettings", "Stats"),
     tab("VIDEO", "BoiiiQuickSettingsVideo", "Video"),
     tab("GAME", "BoiiiQuickSettingsGame", "Game"),
     tab("CINEMATICS", "BoiiiQuickSettingsCinematics", "Cinematics"),
@@ -524,10 +508,10 @@ LUI.createMenu.BoiiiQuickSettingsMenu = function(controller)
   local Options = CoD.Competitive_SettingsList.new(self, controller)
   Options:setLeftRight(true, false, 26, 741)
   Options:setTopBottom(true, false, 135, 720)
-  Options.Title.DescTitle:setText(Engine.Localize("Stats"))
+  Options.Title.DescTitle:setText(Engine.Localize("Video"))
   Options.Title.DescTitle:setRGB(1, 0.55, 0.1)
   Options.ButtonList:setVerticalCount(11)
-  Options.ButtonList:setDataSource("MPStatsSettings")
+  Options.ButtonList:setDataSource("BoiiiQuickSettingsVideo")
   Options.ButtonList:setVerticalScrollbar(CoD.verticalScrollbar)
   Options.ButtonList.verticalScrollbar:setLeftRight(true, false, 549, 559)
   self:addElement(Options)
@@ -536,7 +520,7 @@ LUI.createMenu.BoiiiQuickSettingsMenu = function(controller)
   local TabList = CoD.FE_TabBar.new(self, controller)
   TabList:setLeftRight(true, false, 0, 2496)
   TabList:setTopBottom(true, false, 84, 123)
-  TabList.Tabs.grid:setHorizontalCount(8)
+  TabList.Tabs.grid:setHorizontalCount(7)
   TabList.Tabs.grid:setDataSource("BoiiiQuickSettingsTabs")
   self:addElement(TabList)
   self.TabList = TabList
@@ -564,6 +548,24 @@ LUI.createMenu.BoiiiQuickSettingsMenu = function(controller)
     end,
     false
   )
+
+  local function canResetProgress()
+    local mode = Engine.CurrentSessionMode()
+    return mode == Enum.eModes.MODE_MULTIPLAYER or mode == Enum.eModes.MODE_ZOMBIES
+  end
+  self:AddButtonCallbackFunction(self, controller, Enum.LUIButton.LUI_KEY_XBY_PSTRIANGLE, "R", function(element, menu)
+    if not canResetProgress() then
+      return false
+    end
+    OpenSystemOverlay(self, menu, controller, "ResetProgressConfirmation")
+    return true
+  end, function(element, menu)
+    if not canResetProgress() then
+      return false
+    end
+    CoD.Menu.SetButtonLabel(menu, Enum.LUIButton.LUI_KEY_XBY_PSTRIANGLE, "Reset My Progress")
+    return true
+  end, false)
 
   GameSettingsBackground.MenuFrame:setModel(self.buttonModel, controller)
   Options.id = "Options"

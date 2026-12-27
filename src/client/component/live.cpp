@@ -128,7 +128,6 @@ namespace active {
 
 void clientinfo_activateallcontent(MutableClientInfo *clientInfo) {
   clientInfo->dlcBits = ContentFlags::allContent();
-  clientInfo->easterEggBits = -1;
   clientInfo->isStarterPack = false;
   for (uint32_t i = 0; i < std::size(clientInfo->chunkStatuses); ++i) {
     clientInfo->chunkStatuses[i] = 3;

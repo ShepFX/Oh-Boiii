@@ -66,7 +66,7 @@ CoD.OverlayUtility.AddSystemOverlay("ResetBlackMarketConfirmation", {
                 else
                   LuaUtils.UI_ShowErrorMessageDialog(
                     controller,
-                    "Could not reset the Black Market. Turn on Local Currency in Stats Settings and try again."
+                    "Could not reset the Black Market. Return to the Multiplayer menu and try again."
                   )
                 end
               end,
@@ -99,14 +99,6 @@ tabs.prepare = function(controller, list, filter)
   local items = list[list.customDataSourceHelper]
   if not items then
     return
-  end
-  -- Without duplicates, crates only give items you don't own, so there's nothing to burn
-  if not Dvar.cg_loot_duplicates:get() then
-    for index = #items, 1, -1 do
-      if Engine.GetModelValue(Engine.GetModel(items[index].model, "displayText")) == "MPUI_BM_DUPLICATES" then
-        table.remove(items, index)
-      end
-    end
   end
   local root = ListHelper_GetListHelperModel(list, true)
   local index = #items + 1

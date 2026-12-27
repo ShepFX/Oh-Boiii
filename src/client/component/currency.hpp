@@ -3,11 +3,8 @@
 #include <std_include.hpp>
 
 namespace currency {
-bool is_gum(uint32_t inventory_id);
 std::optional<uint32_t> item_quantity(game::ControllerIndex_t controller,
                                       uint32_t inventory_id);
-std::optional<uint32_t> add_cod_points(game::ControllerIndex_t controller,
-                                       uint32_t amount);
 bool set_store_price(uint32_t sku, uint32_t cost);
 bool purchase_vials(game::ControllerIndex_t controller, uint32_t cost,
                     uint32_t amount);
@@ -19,15 +16,15 @@ uint32_t distill_balance(bool free);
 uint32_t free_distill_cooldown();
 bool reset_gobblegums(game::ControllerIndex_t controller);
 bool reset_black_market(game::ControllerIndex_t controller);
+// Clears everything earned or bought in one mode that isn't part of its rank
+// and challenge stats. The game's own commands reset those.
+bool reset_progress(game::ControllerIndex_t controller, bool zombies);
 struct loot_drop {
   uint32_t item_id;
   uint32_t time;
 };
 // Owned Black Market items a crate gave, newest first
 std::vector<loot_drop> black_market_drops();
-bool is_currency_maxed(game::ControllerIndex_t controller, int32_t kind);
-bool set_currency_maxed(game::ControllerIndex_t controller, int32_t kind,
-                        bool maxed);
 
 namespace accounting {
 /*
@@ -37,17 +34,6 @@ namespace accounting {
 */
 // HKS numbers are floats; keep displayed balances exactly representable.
 constexpr uint32_t max_balance = 9999999;
-
-inline uint32_t match_reward(int64_t seconds, uint32_t per_minute,
-                             uint32_t cap) {
-  if (seconds <= 0 || !per_minute) {
-    return 0;
-  }
-  const uint64_t minutes = static_cast<uint64_t>(seconds / 60);
-  return minutes > cap / per_minute
-             ? cap
-             : static_cast<uint32_t>(minutes * per_minute);
-}
 
 inline uint32_t remaining(uint32_t gained, uint32_t used) {
   return gained > used ? std::min(gained - used, max_balance) : 0;

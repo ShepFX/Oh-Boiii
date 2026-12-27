@@ -22,6 +22,9 @@ std::optional<item> get_item(uint32_t item_id);
 bool set_item(uint32_t item_id, uint32_t quantity, uint32_t expire_time = 0,
               uint32_t obtained_time = 0);
 
+// Deletes every balance and item.
+bool clear();
+
 typedef std::function<bool()> transactionBody_t;
 
 // Runs `body` in one transaction, which is rolled back if it returns false.

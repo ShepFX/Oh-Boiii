@@ -17,7 +17,7 @@ require("ui.uieditor.widgets.Lobby.Common.FE_List1ButtonLarge_PH")
 CoD.OverlayUtility.AddSystemOverlay("ResetGobbleGumsConfirmation", {
   menuName = "SystemOverlay_Full",
   title = "RESET GOBBLEGUMS?",
-  description = "This turns off unlimited GobbleGums and resets every earned Mega GobbleGum to zero. Other loot and currencies are not changed.",
+  description = "This resets every earned Mega GobbleGum to zero. Other loot and currencies are not changed.",
   categoryType = CoD.OverlayUtility.OverlayTypes.GenericMessage,
   listDatasource = function()
     DataSources.ResetGobbleGumsConfirmationList = DataSourceHelpers.ListSetup(
@@ -30,7 +30,6 @@ CoD.OverlayUtility.AddSystemOverlay("ResetGobbleGumsConfirmation", {
               selectIndex = true,
               action = function(_, _, controller, _, menu)
                 if game.resetgobblegums(controller) then
-                  Engine.SetDvar("cg_unlockall_gobblegums", 0)
                   GoBack(menu, controller)
                   CoD.OverlayUtility.ShowToast(
                     "BlackMarketEquipped",
