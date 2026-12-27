@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <loader/component_loader.hpp>
+#include <optional>
 
 #include "command.hpp"
 #include "party.hpp"
@@ -47,15 +48,11 @@ CG_GetLocalClientViewParams_Stub(game::LocalClientNum_t localClientNum,
       cg_splitscreen_letterbox.get_bool());
 }
 
-// Zombies and Campaign maps play a video while they load. It has to stay up
-// until the match is ready, or the screen is black for the rest of the loading
-struct map_intro {
-  std::chrono::steady_clock::time_point started;
-  bool pending{};
-  bool left_last_match{};
-};
-
-map_intro current_intro;
+// Zombies and Campaign maps play a video while they load, and the game doesn't
+// start the match before it ends. So it has to stop once the files are loaded.
+// They can look loaded for a moment early on, before the map's own files start
+constexpr std::chrono::seconds MIN_INTRO_TIME = 15s;
+std::optional<std::chrono::steady_clock::time_point> intro_started;
 
 // Starting over with each map keeps an earlier one from stopping its video
 void watch_intro() {
@@ -64,65 +61,76 @@ void watch_intro() {
       mode == game::eModes::ZOMBIES || mode == game::eModes::CAMPAIGN;
   scheduler::once(
       [has_intro] {
-        current_intro = {.started = std::chrono::steady_clock::now(),
-                         .pending = has_intro};
+        intro_started.reset();
+        if (has_intro) {
+          intro_started = std::chrono::steady_clock::now();
+        }
       },
       scheduler::pipeline::main);
 }
 
-void stop_intro_when_ready(const game::connstate_t state) {
-  if (!current_intro.pending) {
-    return;
-  }
-
-  // A map change starts while the last match is still active
-  if (state != game::connstate_t::ACTIVE) {
-    current_intro.left_last_match = true;
-  }
-  // The menus count as a match too
-  const bool in_menus = game::com::Com_IsRunningUILevel();
-  const bool match_ready = current_intro.left_last_match && !in_menus &&
-                           state == game::connstate_t::ACTIVE &&
-                           game::com::Com_IsInGame();
-  const bool join_ended =
-      in_menus && game::sys::Sys_IsDatabaseReady() &&
-      std::chrono::steady_clock::now() - current_intro.started > 15s;
-  if (match_ready || join_ended) {
-    current_intro.pending = false;
+void stop_intro_when_loaded() {
+  if (intro_started &&
+      std::chrono::steady_clock::now() - *intro_started > MIN_INTRO_TIME &&
+      game::sys::Sys_IsDatabaseReady()) {
+    intro_started.reset();
+    printf("[ Connect ] Stopping the map's video\n");
     game::cinematic::Cinematic_StopPlayback(0, true);
   }
 }
 
+struct loading_stage {
+  game::connstate_t state{};
+  bool files_loading{};
+  bool textures_loaded{};
+  bool waiting_for_video{};
+
+  bool operator==(const loading_stage &) const = default;
+};
+
+loading_stage get_loading_stage() {
+  loading_stage stage{.state =
+                          game::cg::clientUIActives->actives[0].connectionState,
+                      .files_loading = !game::sys::Sys_IsDatabaseReady()};
+  if (*game::cl::clientConnections) {
+    const game::cl::clientConnection_t *connection =
+        game::cl::CL_GetLocalClientConnection(game::LOCAL_CLIENT_0);
+    stage.textures_loaded = connection->areTexturesLoaded;
+    stage.waiting_for_video = connection->waitForMovie;
+  }
+  return stage;
+}
+
 // Shows where the time goes when a join is slow
-void log_connection_stage(const game::connstate_t state) {
-  static game::connstate_t last_state = game::connstate_t::DISCONNECTED;
-  static bool last_files_ready = true;
+void log_loading_stage() {
+  static loading_stage last_stage;
   static std::chrono::steady_clock::time_point last_change =
       std::chrono::steady_clock::now();
 
-  const bool files_ready = game::sys::Sys_IsDatabaseReady();
-  if (state == last_state && files_ready == last_files_ready) {
+  const loading_stage stage = get_loading_stage();
+  if (stage == last_stage) {
     return;
   }
 
   const std::chrono::steady_clock::time_point now =
       std::chrono::steady_clock::now();
-  printf("[ Connect ] Stage %s, files %s, %lld ms after the last change\n",
-         game::serialize(state), files_ready ? "ready" : "loading",
+  printf("[ Connect ] Stage %s, files %s, textures %s, waiting for video %s, "
+         "%lld ms after the last change\n",
+         game::serialize(stage.state),
+         stage.files_loading ? "loading" : "ready",
+         stage.textures_loaded ? "ready" : "loading",
+         stage.waiting_for_video ? "yes" : "no",
          static_cast<long long>(
              std::chrono::duration_cast<std::chrono::milliseconds>(now -
                                                                    last_change)
                  .count()));
-  last_state = state;
-  last_files_ready = files_ready;
+  last_stage = stage;
   last_change = now;
 }
 
 void watch_loading() {
-  const game::connstate_t state =
-      game::cg::clientUIActives->actives[0].connectionState;
-  log_connection_stage(state);
-  stop_intro_when_ready(state);
+  log_loading_stage();
+  stop_intro_when_loaded();
 }
 
 // Playlist matches throw away gametype settings that change mid-match, but a

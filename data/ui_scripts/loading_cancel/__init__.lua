@@ -303,7 +303,7 @@ local function addCancelButton(menu, controller)
 end
 
 -- The menu shows either the video or the picture, so nothing is left once the
--- video ends
+-- video ends. The picture must never cover a match that has started
 local function addPictureAfterVideo(menu)
   local image = CoD.GetMapValue(Engine.GetCurrentMap(), "loadingImage")
   if not image or image == "" then
@@ -311,29 +311,26 @@ local function addPictureAfterVideo(menu)
   end
 
   local videoSeen = false
+  local picture = nil
   menu.afterVideoTimer = LUI.UITimer.newElementTimer(VIDEO_POLL_MS, false, function()
-    if Engine.IsCinematicPlaying() then
+    if game.ismatchactive() then
+      videoSeen = false
+      if picture then
+        picture:close()
+        picture = nil
+      end
+    elseif Engine.IsCinematicPlaying() then
       videoSeen = true
-    elseif videoSeen and not menu.afterVideoPicture then
-      local picture = LUI.UIImage.new()
+    elseif videoSeen and not picture then
+      picture = LUI.UIImage.new()
       picture:setLeftRight(false, false, -640, 640)
       picture:setTopBottom(false, false, -360, 360)
       picture:setPriority(900) -- below the Cancel button
       picture:setImage(RegisterImage(image))
       menu:addElement(picture)
-      menu.afterVideoPicture = picture
     end
   end)
   menu:addElement(menu.afterVideoTimer)
-end
-
-local function removePictureAfterVideo(menu)
-  menu.afterVideoTimer:close()
-  menu.afterVideoTimer = nil
-  if menu.afterVideoPicture then
-    menu.afterVideoPicture:close()
-    menu.afterVideoPicture = nil
-  end
 end
 
 local function findLoadingMenus(element, depth, found, count)
@@ -372,10 +369,7 @@ local function update()
         end
       end
 
-      -- Still there from the first run, so this is the first snapshot run
-      if menu.afterVideoTimer then
-        removePictureAfterVideo(menu)
-      else
+      if not menu.afterVideoTimer then
         pcall(addPictureAfterVideo, menu)
       end
     end

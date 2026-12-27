@@ -231,6 +231,13 @@ luaReturnCount_e ishost(lua_State *luaVM) {
   return call(luaVM, []() -> bool { return getinfo::is_host(); });
 }
 
+luaReturnCount_e ismatchactive(lua_State *luaVM) {
+  return call(luaVM, []() -> bool {
+    return game::cg::clientUIActives->actives[0].connectionState ==
+           game::connstate_t::ACTIVE;
+  });
+}
+
 luaReturnCount_e setstoreprice(lua_State *luaVM) {
   return call(luaVM, [](const uint32_t sku, const uint32_t cost) -> bool {
     return currency::set_store_price(sku, cost);
@@ -848,6 +855,7 @@ public:
         lua_state::luaL_LoggedReg<"game", "connectsocialfriend",
                                   connectsocialfriend>(),
         lua_state::luaL_LoggedReg<"game", "ishost", ishost>(),
+        lua_state::luaL_LoggedReg<"game", "ismatchactive", ismatchactive>(),
         lua_state::luaL_LoggedReg<"game", "setstoreprice", setstoreprice>(),
         lua_state::luaL_LoggedReg<"game", "ismodrawfile", ismodrawfile>(),
         lua_state::luaL_LoggedReg<"game", "israwfile", israwfile>(),
