@@ -6,10 +6,16 @@
 namespace server_list {
 std::vector<game::net::netadr_t> get_master_servers();
 
-// Notes that a list has answered, and says whether all of them now have. One
-// list not knowing a player or party doesn't mean another doesn't
-bool answered_by_every_master(std::vector<game::net::netadr_t> &answered,
-                              const game::net::netadr_t &master);
+// The lists that only show an open party's address to the host's friends. The
+// ones shared with boiii-free show it to anyone who knows the host's ID
+std::vector<game::net::netadr_t> get_private_masters();
+std::vector<game::net::netadr_t> get_shared_masters();
+
+// Notes that a list has answered, and says whether all the ones asked now have.
+// One list not knowing a player or party doesn't mean another doesn't
+bool all_answered(const std::vector<game::net::netadr_t> &asked,
+                  std::vector<game::net::netadr_t> &answered,
+                  const game::net::netadr_t &master);
 
 using callback =
     std::function<void(bool, const std::unordered_set<game::net::netadr_t> &)>;

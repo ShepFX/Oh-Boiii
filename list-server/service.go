@@ -19,10 +19,13 @@ const (
 	// Players repeat their messages every 5 seconds.
 	playerLifetime  = 20 * time.Second
 	challengeWindow = 30 * time.Second
+	askLifetime     = 10 * time.Second
 
 	maxServers      = 8192
 	maxServersPerIP = 64
 	maxPlayers      = 50_000
+	maxAsks         = 50_000
+	maxProofLength  = 400
 	maxNameLength   = 64
 )
 
@@ -42,8 +45,19 @@ type lobby struct {
 
 type presence struct {
 	endpoint netip.AddrPort
-	token    string
-	seen     time.Time
+	// nonce is what friends sign to ask for the token of an open party. It is
+	// empty while the party is closed.
+	nonce string
+	seen  time.Time
+}
+
+// ask is a player waiting to hear whether a host lets them join.
+type ask struct {
+	from    netip.AddrPort
+	host    netip.AddrPort
+	hostID  uint64
+	request string
+	seen    time.Time
 }
 
 // service answers the game's list and friends packets. It is used from one
@@ -56,10 +70,12 @@ type service struct {
 	servers map[netip.AddrPort]gameServer
 	lobbies map[string]lobby
 	players map[uint64]presence
+	asks    map[string]ask
 
 	packets  *limiter
 	listings *limiter
 	invites  *limiter
+	asking   *limiter
 }
 
 func newService(send func(netip.AddrPort, []byte), log *slog.Logger) *service {
@@ -72,12 +88,15 @@ func newService(send func(netip.AddrPort, []byte), log *slog.Logger) *service {
 		servers: map[netip.AddrPort]gameServer{},
 		lobbies: map[string]lobby{},
 		players: map[uint64]presence{},
+		asks:    map[string]ask{},
 
 		packets: newLimiter(100, 400),
 		// A list reply is far larger than its request, so without a tight
 		// limit it could be used to flood someone else.
 		listings: newLimiter(2, 10),
 		invites:  newLimiter(0.5, 10),
+		// The host checks a signature for these.
+		asking: newLimiter(5, 60),
 	}
 }
 
@@ -104,6 +123,10 @@ func (s *service) handle(from netip.AddrPort, packet []byte, now time.Time) {
 		s.publishPlayer(from, payload, now)
 	case "friendlookup":
 		s.lookUpPlayer(from, payload, now)
+	case "friendask":
+		s.askHost(from, payload, now)
+	case "partyanswer":
+		s.answerAsk(from, payload, now)
 	case "friendinvite":
 		s.invitePlayer(from, payload, now)
 	}
@@ -255,23 +278,26 @@ func parseID(text string) (uint64, bool) {
 	return id, err == nil && id != 0
 }
 
+// publishPlayer keeps a player online. Version 1, from older builds, carries the
+// party's token instead of a nonce. That token isn't kept, so those players
+// show as online with a closed party.
 func (s *service) publishPlayer(from netip.AddrPort, payload string, now time.Time) {
 	fields := strings.Fields(payload)
-	if len(fields) < 3 || fields[0] != "1" {
+	if len(fields) < 3 || (fields[0] != "1" && fields[0] != "2") {
 		return
 	}
 	id, ok := parseID(fields[1])
-	token := fields[2]
-	if token == "-" {
-		token = ""
-	} else if !validToken(token) {
+	nonce := fields[2]
+	if nonce == "-" || fields[0] == "1" {
+		nonce = ""
+	} else if !validToken(nonce) {
 		return
 	}
 	existing, known := s.players[id]
 	if !ok || ownedByOther(existing.endpoint, from) || (!known && len(s.players) >= maxPlayers) {
 		return
 	}
-	s.players[id] = presence{endpoint: from, token: token, seen: now}
+	s.players[id] = presence{endpoint: from, nonce: nonce, seen: now}
 }
 
 func (s *service) online(id uint64, now time.Time) (presence, bool) {
@@ -293,11 +319,64 @@ func (s *service) lookUpPlayer(from netip.AddrPort, payload string, now time.Tim
 	switch {
 	case !online:
 		s.reply(from, "friendOffline", "1", request, idText)
-	case player.token == "":
+	case player.nonce == "":
 		s.reply(from, "friendOnline", "1", request, idText)
 	default:
-		s.reply(from, "friendPresence", "1", request, idText, player.token, player.endpoint.String())
+		s.reply(from, "friendOpen", "1", request, idText, player.nonce)
 	}
+}
+
+// askHost passes on a player's wish to join an open party. The host gets their
+// ID and a signature that proves it, but not their address.
+func (s *service) askHost(from netip.AddrPort, payload string, now time.Time) {
+	fields := strings.Fields(payload)
+	if len(fields) != 6 || fields[0] != "1" || !validToken(fields[1]) || !s.asking.allow(from.Addr(), now) {
+		return
+	}
+	hostID, hostOK := parseID(fields[2])
+	asker, askerOK := parseID(fields[3])
+	key, signature := fields[4], fields[5]
+	if !hostOK || !askerOK || !validProof(key) || !validProof(signature) || len(s.asks) >= maxAsks {
+		return
+	}
+	host, online := s.online(hostID, now)
+	if !online || host.nonce == "" {
+		return
+	}
+	id := rand.Text()
+	s.asks[id] = ask{from: from, host: host.endpoint, hostID: hostID, request: fields[1], seen: now}
+	s.reply(host.endpoint, "partyAsk", "1", id, strconv.FormatUint(asker, 10), key, signature)
+}
+
+func validProof(text string) bool {
+	if len(text) == 0 || len(text) > maxProofLength {
+		return false
+	}
+	_, err := hex.DecodeString(text)
+	return err == nil
+}
+
+// answerAsk gives a friend the host's token and address, once the host agrees.
+func (s *service) answerAsk(from netip.AddrPort, payload string, now time.Time) {
+	fields := strings.Fields(payload)
+	if len(fields) != 3 || fields[0] != "1" {
+		return
+	}
+	id, token := fields[1], fields[2]
+	waiting, known := s.asks[id]
+	if !known || waiting.host.Addr() != from.Addr() || (token != "-" && !validToken(token)) {
+		return
+	}
+	delete(s.asks, id)
+	if now.Sub(waiting.seen) > askLifetime {
+		return
+	}
+	hostID := strconv.FormatUint(waiting.hostID, 10)
+	if token == "-" {
+		s.reply(waiting.from, "friendOnline", "1", waiting.request, hostID)
+		return
+	}
+	s.reply(waiting.from, "friendPresence", "1", waiting.request, hostID, token, from.String())
 }
 
 func cleanName(name string) string {
@@ -353,7 +432,13 @@ func (s *service) expire(now time.Time) {
 			delete(s.players, id)
 		}
 	}
+	for id, waiting := range s.asks {
+		if now.Sub(waiting.seen) > askLifetime {
+			delete(s.asks, id)
+		}
+	}
 	s.packets.expire(now)
 	s.listings.expire(now)
 	s.invites.expire(now)
+	s.asking.expire(now)
 }

@@ -82,6 +82,8 @@ void save_friends() {
     rapidjson::Writer<rapidjson::StringBuffer> w(buf);
     w.StartArray();
     for (const friend_entry &f : state.list) {
+      if (f.invite_only)
+        continue;
       w.StartObject();
       w.Key("steam_id");
       w.Uint64(f.steam_id);
@@ -154,11 +156,16 @@ bool load_friends() {
 
   bool changed{};
   friends_data.access([&](friend_state &state) {
+    for (const friend_entry &entry : state.list) {
+      if (entry.invite_only && !seen.contains(entry.steam_id))
+        loaded.push_back(entry);
+    }
     changed = state.list.size() != loaded.size();
     if (!changed) {
       for (size_t i = 0; i < loaded.size(); ++i) {
         if (state.list[i].steam_id != loaded[i].steam_id ||
-            state.list[i].name != loaded[i].name) {
+            state.list[i].name != loaded[i].name ||
+            state.list[i].invite_only != loaded[i].invite_only) {
           changed = true;
           break;
         }
@@ -284,6 +291,25 @@ void record_recent_players() {
   });
 }
 
+// Shows the player among our friends while their invite lasts. They only become
+// a friend if we join them
+void add_invite(const game::XUID steam_id, const std::string &name) {
+  friends_data.access([&](friend_state &state) {
+    std::erase_if(state.list, [](const friend_entry &entry) {
+      return entry.invite_only && !has_invited_us(entry.steam_id);
+    });
+    if (std::ranges::contains(state.list, steam_id, &friend_entry::steam_id) ||
+        state.list.size() >= MAX_FRIENDS)
+      return;
+    friend_entry entry{};
+    entry.steam_id = steam_id;
+    entry.name = name;
+    entry.invite_only = true;
+    state.list.push_back(std::move(entry));
+  });
+  notify_presence_changed();
+}
+
 void receive_invite(const game::net::netadr_t &sender,
                     const network::data_view &data, game::LocalClientNum_t) {
   if (!nat::is_rendezvous(sender))
@@ -312,7 +338,7 @@ void receive_invite(const game::net::netadr_t &sender,
   }
   scheduler::once(
       [inviter, inviter_name] {
-        add_friend(inviter, inviter_name);
+        add_invite(inviter, inviter_name);
         refresh_presence();
         toast::show("Invite",
                     inviter_name +
@@ -335,7 +361,8 @@ void receive_invite_failed(const game::net::netadr_t &sender,
     std::lock_guard lock(invites_mutex);
     const auto failed = failed_invites.find(target);
     if (failed == failed_invites.end() ||
-        !server_list::answered_by_every_master(failed->second, sender))
+        !server_list::all_answered(server_list::get_master_servers(),
+                                   failed->second, sender))
       return;
     failed_invites.erase(failed);
   }
@@ -399,6 +426,7 @@ void add_friend(game::XUID steam_id, const std::string &fname) {
           if (!fname.empty() && fname != "Unknown") {
             e.name = fname;
           }
+          e.invite_only = false;
           return;
         }
       }
@@ -425,13 +453,15 @@ void remove_friend(game::XUID steam_id) {
   });
   save_friends();
   notify_presence_changed();
+  // They may still have the token of our open party
+  scheduler::once(nat::renew_party_token, scheduler::pipeline::main);
 }
 
 bool is_friend(game::XUID steam_id) {
   bool found = false;
   friends_data.access([&](const friend_state &state) {
     for (const friend_entry &e : state.list)
-      if (e.steam_id == steam_id) {
+      if (e.steam_id == steam_id && !e.invite_only) {
         found = true;
         break;
       }
@@ -464,6 +494,9 @@ std::optional<friend_entry> find_friend(const game::XUID steam_id) {
 std::vector<friend_entry> get_friends() {
   std::vector<friend_entry> result;
   friends_data.access([&](const friend_state &state) { result = state.list; });
+  std::erase_if(result, [](const friend_entry &entry) {
+    return entry.invite_only && !has_invited_us(entry.steam_id);
+  });
   const game::XUID own_id = auth::get_guid();
   if (own_id)
     std::erase_if(result, [own_id](const friend_entry &entry) {
@@ -525,6 +558,9 @@ bool connect_to_friend(game::XUID steam_id) {
     return false;
   }
 
+  if (has_invited_us(steam_id) && !is_friend(steam_id))
+    add_friend(steam_id, get_known_name(steam_id));
+
   // Check if friend is in our list and has a server address
   std::string addr_str;
   std::string join_token;
@@ -546,8 +582,8 @@ bool connect_to_friend(game::XUID steam_id) {
           game::ui::UI_OpenErrorPopupWithMessage(
               game::LOCAL_CLIENT_0, game::errorCode::UI,
               state == status::online
-                  ? "Your friend's party is closed. Ask them to open it to "
-                    "friends."
+                  ? "You can't join your friend right now. Ask them to open "
+                    "their party to friends, and to add you if they haven't."
                   : "Your friend is offline.");
         },
         scheduler::pipeline::main);

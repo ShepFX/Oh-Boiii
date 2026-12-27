@@ -417,7 +417,7 @@ local function detailsButtons(controller)
     end
   end
 
-  if player.friend and player.server ~= "" and not inParty and not inGameLobby then
+  if (player.friend or player.invited) and player.server ~= "" and not inParty and not inGameLobby then
     add(player.invited and "Accept Invite" or "MENU_JOIN_GAME", function(menu, element, controllerIndex)
       joinPlayer(params.hex)
       GoBackToMenu(GoBack(menu, controllerIndex), controllerIndex, "Lobby")

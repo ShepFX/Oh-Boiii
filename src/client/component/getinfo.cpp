@@ -86,7 +86,11 @@ utils::info_string build_info() {
            game::is_server()
                ? game::get_live_steam_server_description().value_or("")
                : "");
-  info.set("xuid", utils::string::va("%llX", auth::get_guid()));
+  // Players in the menus answer too, and shouldn't tell anyone who asks which
+  // ID belongs to their address
+  if (is_host()) {
+    info.set("xuid", utils::string::va("%llX", auth::get_guid()));
+  }
   info.set("mapname", game::get_mapname().value_or(""));
   info.set("isPrivate", game::password().value_or("").empty() ? "0" : "1");
   info.set("clients", std::to_string(game::connected_client_count()));

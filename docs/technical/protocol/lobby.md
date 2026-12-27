@@ -40,17 +40,29 @@ Payloads come in two styles:
 - **Binary**: little-endian integers and length-prefixed strings. A
   length-prefixed string is a `uint32` byte count followed by that many bytes.
 
-The master server accepts at most 512 bytes of payload per packet.
+The boiii-free master servers accept at most 512 bytes of payload per packet.
+Oh-Boiii's own accepts more, which `friendAsk` needs.
+
+### Private and shared masters
+
+Clients use several masters at once. The ones run for boiii-free are shared:
+they give an open party's token and address to anyone who asks for the host's
+friend code. Every other master, such as Oh-Boiii's own in `list-server`, is
+private: it only gives them to a friend the host has let in.
+
+A client never sends an open party's token to a shared master. Shared masters
+see it as online with a closed party. It can still look up and join boiii-free
+friends there.
 
 ### Common fields
 
-| Field                 | Format                                                                             |
-| --------------------- | ---------------------------------------------------------------------------------- |
-| Token                 | 8 to 64 characters from `[A-Za-z0-9_-]`. Clients generate 16 lowercase hex digits. |
-| Friend code           | A player's XUID as an unsigned decimal integer.                                    |
-| Endpoint              | `a.b.c.d:port` (IPv4).                                                             |
-| XUID (in `lobbyHost`) | Hexadecimal, no prefix.                                                            |
-| Hex blob              | Bytes as lowercase hex, two digits per byte.                                       |
+| Field                 | Format                                                                                                                                                                     |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Token                 | 8 to 64 characters from `[A-Za-z0-9_-]`. Clients generate 16 lowercase hex digits. A party on private masters starts with `ob-`, and its token is only ever sent to those. |
+| Friend code           | A player's XUID as an unsigned decimal integer.                                                                                                                            |
+| Endpoint              | `a.b.c.d:port` (IPv4).                                                                                                                                                     |
+| XUID (in `lobbyHost`) | Hexadecimal, no prefix.                                                                                                                                                    |
+| Hex blob              | Bytes as lowercase hex, two digits per byte.                                                                                                                               |
 
 ### Fragmented packets
 
@@ -72,8 +84,9 @@ about 5 seconds.
 
 ### Hosting
 
-A host that has opened its party to friends picks a random token and keeps
-sending `privRegister` and `friendPublish` to the master every 5 seconds. The
+A host that has opened its party to friends picks a random token and nonce, and
+keeps sending `privRegister` with the token and `friendPublish` with the nonce
+to the private masters every 5 seconds. Removing a friend changes both. The
 master forgets both 15 seconds after the last refresh, so a host that stops
 sending disappears on its own. A host that is online but not accepting joins
 still sends `friendPublish` with `-` instead of a token, so friends see it as
@@ -81,9 +94,13 @@ online.
 
 ### Joining a friend
 
-1. The joiner asks the master about its friends with `friendLookup`. For a
-   friend who is hosting, the master answers `friendPresence` with the host's
-   token and public endpoint.
+1. The joiner asks the masters about its friends with `friendLookup`. For a
+   boiii-free friend who is hosting, a shared master answers `friendPresence`
+   with the host's token and public endpoint. For an Oh-Boiii friend, a private
+   master answers `friendOpen` with the host's nonce. The joiner signs it and
+   sends `friendAsk`, which the master passes to the host as `partyAsk`. If the
+   joiner is on the host's friends list, the host replies `partyAnswer` with the
+   token, and only then does the joiner get `friendPresence`.
 2. The joiner sends `privJoin` with that token. The master answers both sides
    with `privPeer`, telling each the other's public endpoint plus any LAN
    endpoints they reported.
@@ -149,17 +166,21 @@ privRegisterAck <endpoint>
 ### `friendPublish` (client to master)
 
 ```
-friendPublish 1 <friend code> <token>
 friendPublish 1 <friend code> -
+friendPublish 2 <friend code> <nonce>
+friendPublish 2 <friend code> -
 ```
 
-- **Sent**: every 5 seconds. With a token while hosting, with `-` otherwise.
+- **Sent**: every 5 seconds. Version 1 goes to shared masters and version 2 to
+  private ones, with a nonce while hosting and `-` otherwise. boiii-free clients
+  send version 1 with their token while hosting. A private master drops that
+  token.
 - **Effect**: tells the master this friend code is online at the sender's
-  endpoint, and which session token (if any) friends can join with.
-- **Master handling**: with a token, the token must be a live session owned by
-  the same endpoint. A friend code already published from a different endpoint
-  in the last 15 seconds can't be taken over, unless the new packet has a token
-  and the existing one doesn't.
+  endpoint, and whether its party is open.
+- **Shared master handling**: with a token, the token must be a live session
+  owned by the same endpoint. A friend code already published from a different
+  endpoint in the last 15 seconds can't be taken over, unless the new packet has
+  a token and the existing one doesn't.
 
 ### `friendLookup` (client to master)
 
@@ -169,8 +190,53 @@ friendLookup 1 <request id> <friend code>
 
 - **Sent**: when the friends list refreshes, once per friend. All lookups of one
   refresh share a request id, which is a token.
-- **Master handling**: replies with exactly one of `friendPresence`,
-  `friendOnline` or `friendOffline`.
+- **Master handling**: a shared master replies with exactly one of
+  `friendPresence`, `friendOnline` or `friendOffline`. A private one replies
+  with `friendOpen`, `friendOnline` or `friendOffline`.
+
+### `friendOpen` (private master to client)
+
+```
+friendOpen 1 <request id> <friend code> <nonce>
+```
+
+- **Effect**: the friend's party is open. The client answers with `friendAsk`.
+
+### `friendAsk` (client to private master) and `partyAsk` (private master to host)
+
+```
+friendAsk 1 <request id> <host friend code> <own friend code> <public key> <signature>
+partyAsk 1 <ask id> <friend code> <public key> <signature>
+```
+
+- `<public key>` is the player's ECC public key in ANSI X9.63 form, hex.
+- `<signature>` is made with the matching private key over this text, hex. The
+  lines are separated by a single line feed, with none at the end:
+
+  ```
+  Oh-Boiii: let me join your open party
+  <own friend code>
+  <host friend code>
+  <nonce>
+  ```
+
+- **Master handling**: passes the ask to the host if its party is open. The host
+  isn't told the sender's address.
+- **Host handling**: the friend code must be on the host's friends list and
+  equal the hash of the public key, and the signature must fit the current
+  nonce. Replies `partyAnswer`.
+
+### `partyAnswer` (host to private master)
+
+```
+partyAnswer 1 <ask id> <token>
+partyAnswer 1 <ask id> -
+```
+
+- **Effect**: with a token, the master sends the friend `friendPresence` with
+  the token and the host's endpoint. With `-`, it sends `friendOnline`.
+- **Master handling**: only accepted from the host's address, once, within 10
+  seconds of the ask.
 
 ### `friendPresence` (master to client)
 
@@ -189,8 +255,9 @@ friendOnline 1 <request id> <friend code>
 friendOffline 1 <request id> <friend code>
 ```
 
-- **Effect**: the friend is online but not hosting, or not online at all. A
-  client treats friends it got no answer for within 2 seconds as offline.
+- **Effect**: the friend is online without a party we can join, or not online at
+  all. A client waits until every master has answered, for at most 2 seconds.
+  Friends that no master called online by then count as offline.
 
 ### `privJoin` (joiner to master)
 
@@ -245,8 +312,10 @@ friendInvite 1 <inviter friend code> <inviter name>
   the last 15 seconds, and the inviter's publication must come from the sender's
   endpoint. If so, it forwards the invite to the invitee's endpoint. Otherwise
   it replies `friendInviteFailed`.
-- **Client handling**: adds the inviter to the friends list, refreshes presence
-  and shows the invite. The invitee then joins through the normal friend join.
+- **Client handling**: shows the invite, lists the inviter for 5 minutes and
+  refreshes presence. The invitee then joins through the normal friend join. The
+  inviter only becomes a friend, who can join the invitee's party, if the
+  invitee accepts by joining or adds them.
 
 ### `friendInviteFailed` (master to inviter)
 
@@ -331,16 +400,24 @@ lobbyHost <token> <xuid> <xnaddr> <security id> <security key> <lobby> c:<mod>:<
 
 ```
 lobbyGame <token>
+lobbyGame <token> <server endpoint>
+lobbyGame <token> <session token>
+lobbyGame <token> id-<friend code>
 ```
 
 - **Effect**: the host is in a match but has no game lobby the joiner can enter.
-  The joiner connects to the match directly instead.
+  The joiner connects to the match directly instead. If the match is on another
+  server, the host sends that server's endpoint. If it is in another player's
+  match, it sends that player's session token, or their friend code if the token
+  starts with `ob-`. The joiner then has to be let in by that player.
 
 ## Server packets
 
 ### `getInfo` and `infoResponse`
 
-The standard server query. Two keys matter for lobbies:
+The standard server query. A player who isn't running a match leaves out `xuid`,
+so nobody can find out which friend code belongs to an address by asking. Two
+keys matter for lobbies:
 
 - `lobby`: `party` or `game` when a player-hosted match can be joined through
   its lobby (send `lobbyJoin` with token `match`), empty otherwise. Dedicated

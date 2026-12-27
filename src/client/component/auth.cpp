@@ -631,6 +631,12 @@ alwaysinline const game::LocalClientPool<game::XUID> &server_guids() {
   return guids;
 }
 
+const utils::cryptography::ecc::key &get_client_key() {
+  static const utils::cryptography::ecc::key key =
+      get_key(game::CONTROLLER_INDEX_0);
+  return key;
+}
+
 game::XUID get_client_guid(game::ControllerIndex_t controllerIndex) {
   return client_guids()[game::validate(controllerIndex)
                             ? controllerIndex
