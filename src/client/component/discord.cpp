@@ -228,6 +228,19 @@ std::string safe_dvar_string(const char *name) {
   return buf;
 }
 
+// Sent once at launch: update_discord only runs once the game's main loop does,
+// which is well after the intro and first load
+void send_loading_presence() {
+  DiscordRichPresence dp{};
+  dp.instance = 1;
+  dp.startTimestamp = start_time;
+  dp.details = "Black Ops III";
+  dp.state = "Loading...";
+  dp.largeImageKey = DISCORD_ICON_KEY;
+  dp.largeImageText = BRAND_NAME;
+  Discord_UpdatePresence(&dp);
+}
+
 void update_discord() {
   try {
     DiscordRichPresence dp{};
@@ -424,6 +437,7 @@ public:
       handlers.disconnected = errored;
 
       Discord_Initialize(DISCORD_APP_ID, &handlers, 1, nullptr);
+      send_loading_presence();
 
       scheduler::loop(Discord_RunCallbacks, scheduler::pipeline::async, 1s);
       scheduler::loop(update_discord, scheduler::pipeline::main, 5s);
