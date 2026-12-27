@@ -6,6 +6,8 @@
 
 #include <game/utils.hpp>
 
+#include "game_event.hpp"
+
 #include <utils/hook.hpp>
 #include <utils/io.hpp>
 #include <utils/string.hpp>
@@ -65,6 +67,10 @@ void g_log_printf_stub(const char *fmt, ...) {
                         true);
 }
 
+// The game only prints this to the console, but admin tools read the end of a
+// match from the log
+void log_shutdown_game() { game::G_LogPrintf("ShutdownGame:\n"); }
+
 game::EngineDependentDvar register_g_log_stub() {
   return game::register_dvar_string("g_log", "games_mp.log",
                                     game::dvarFlags_e::NONE, "Log file path");
@@ -85,6 +91,8 @@ public:
     // G_InitGame: because we changed the dvar g_log from a bool dvar to a
     // string dvar we need to skip a bunch of related code to force it
     utils::hook::jump(0x1402AC00E_g, 0x1402AC061_g, true);
+
+    game_event::on_g_shutdown_game(log_shutdown_game);
   }
 };
 } // namespace game_log

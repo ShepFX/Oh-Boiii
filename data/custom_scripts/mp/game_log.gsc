@@ -29,12 +29,12 @@ function init()
 
 function on_player_connect()
 {
-	LogPrint("J;" + self GetXuid() + ";" + self GetEntityNumber() + ";" + self.name + "\n");
+	LogPrint("J;" + self GetLogGuid() + ";" + self GetEntityNumber() + ";" + self GetLogName() + "\n");
 }
 
 function on_player_disconnect()
 {
-	LogPrint("Q;" + self GetXuid() + ";" + self GetEntityNumber() + ";" + self.name + "\n");
+	LogPrint("Q;" + self GetLogGuid() + ";" + self GetEntityNumber() + ";" + self GetLogName() + "\n");
 }
 
 function callback_player_damage(eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, weapon, vPoint, vDir, sHitLoc, vDamageOrigin, psOffsetTime, boneIndex, vSurfaceNormal)
@@ -63,11 +63,11 @@ function log_hit(type, attacker, iDamage, sMeansOfDeath, weapon, sHitLoc)
 	attackerName = "";
 	if (IsPlayer(attacker))
 	{
-		attackerGuid = attacker GetXuid();
+		attackerGuid = attacker GetLogGuid();
 		attackerNum = attacker GetEntityNumber();
 		attackerTeam = attacker.team;
-		attackerName = attacker.name;
+		attackerName = attacker GetLogName();
 	}
 
-	LogPrint(type + self GetXuid() + ";" + self GetEntityNumber() + ";" + self.team + ";" + self.name + ";" + attackerGuid + ";" + attackerNum + ";" + attackerTeam + ";" + attackerName + ";" + weapon.name + ";" + iDamage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n");
+	LogPrint(type + self GetLogGuid() + ";" + self GetEntityNumber() + ";" + self.team + ";" + self GetLogName() + ";" + attackerGuid + ";" + attackerNum + ";" + attackerTeam + ";" + attackerName + ";" + weapon.name + ";" + iDamage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n");
 }
