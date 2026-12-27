@@ -99,8 +99,7 @@ void write_stub(const char *data, const uint32_t size) {
       return;
     }
 
-    // The first data comes with the first player, so a match nobody joins
-    // leaves no file
+    // The first data comes with the first player
     if (film.size == 0) {
       utils::io::create_directory(get_folder());
       film.file.open(get_unfinished_path(film),
@@ -125,6 +124,15 @@ void write_stub(const char *data, const uint32_t size) {
 void finish_stub(const bool unknown) {
   // It's also called when nothing is recorded, and can put the end off
   const bool was_recording = is_recording();
+  if (was_recording) {
+    current_film.access([](film &film) {
+      // The end alone can't be played, so a match nobody joined isn't saved
+      if (film.size == 0) {
+        film.path.clear();
+      }
+    });
+  }
+
   finish_hook.invoke<void>(unknown);
 
   if (was_recording && !is_recording()) {

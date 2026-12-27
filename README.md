@@ -152,6 +152,11 @@ that off.
   and a scrambled ID for their PC. Servers ask players for that ID by default,
   so read [Bans](docs/hardware-bans.md) for what it means for you and them.
 
+### Films of your matches
+
+With `set demo_enabled 1` in its config, the server saves a Theater film of each
+match. See [Films](docs/films.md).
+
 ### Server lists
 
 Servers show up in the browser through public lists: Oh-Boiii's own, and the
