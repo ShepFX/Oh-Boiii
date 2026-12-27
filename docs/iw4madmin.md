@@ -56,5 +56,6 @@ K;<the same fields as D>
 ShutdownGame:
 ```
 
-`J`, `Q`, `D` and `K` are written in Multiplayer only. Semicolons in names and
+`D` and `K` are written in Multiplayer only. Zombies writes its own `J` and `Q`
+lines, with the name as the game has it. Elsewhere, semicolons in names and
 messages become commas.
