@@ -190,6 +190,10 @@ std::optional<server> read_server(const std::string &address,
   result.gametype =
       utils::string::to_lower(clean_text(info.get("gametype"), 32));
   result.mod = clean_text(info.get("modName"), 64);
+  if (result.mod == "usermaps") {
+    // The folder custom maps are in, not a mod
+    result.mod.clear();
+  }
   if (atoi(info.get("protocol").c_str()) != PROTOCOL ||
       (sub_protocol != SUB_PROTOCOL && sub_protocol != SUB_PROTOCOL - 1) ||
       strip_colors(result.name).empty() || result.map.empty() ||

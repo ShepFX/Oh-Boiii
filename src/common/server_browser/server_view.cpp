@@ -92,6 +92,9 @@ std::string text_key(const server &server, const column by,
 
 int32_t number_key(const server &server, const column by) {
   switch (by) {
+  case column::gametype:
+    // The browser shows the round there for zombies
+    return server.kind == game_kind::zombies ? server.round : 0;
   case column::players:
     return server.players;
   case column::ping:

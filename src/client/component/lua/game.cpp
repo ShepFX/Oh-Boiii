@@ -667,6 +667,7 @@ luaReturnCount_e getserverrow(lua_State *luaVM) {
     t.set("maxPlayers", server.max_players);
     t.set("ping", server.ping);
     t.set("round", server.round);
+    t.set("classicZombies", server.gametype == "zclassic");
     t.set("online", server.online);
     t.set("password", server.password);
     t.set("hardcore", server.hardcore);
