@@ -203,6 +203,8 @@ struct attempt {
   std::optional<std::string> unfair; // Why it doesn't count
 };
 
+game::EngineDependentDvar send_times;
+
 // Only used on the server's thread
 std::optional<attempt> current_attempt;
 
@@ -222,7 +224,7 @@ void check_settings() {
 
 void request_ticket(const uint64_t number, const int board) {
   const uint64_t player_id = auth::get_client_key().get_hash();
-  for (int i = 0; i < TICKET_ATTEMPTS; ++i) {
+  for (int i = 0; i < TICKET_ATTEMPTS && send_times.get_bool(); ++i) {
     const std::optional<std::string> ticket = ask_server<std::string>(
         [&](client &client) { return client.get_ticket(board, player_id); },
         true);
@@ -252,6 +254,9 @@ void show_result(const submission &result, const int board) {
 }
 
 void submit_run(const run &run, const std::string &ticket, const size_t tries) {
+  if (!send_times.get_bool()) {
+    return;
+  }
   const std::optional<submission> result = ask_server<submission>(
       [&](client &client) {
         return client.submit(run, ticket, name::get_player_name(),
@@ -279,7 +284,7 @@ void gscr_free_run_started(game::scr::scriptInstance_t) {
   current_attempt.reset();
 
   const int board = get_board();
-  if (board == 0) {
+  if (board == 0 || !send_times.get_bool()) {
     return;
   }
   current_attempt = attempt{.board = board, .unfair = find_unfair_setting()};
@@ -294,7 +299,7 @@ void gscr_free_run_finished(const game::scr::scriptInstance_t inst) {
   check_settings();
   const std::optional<attempt> finished =
       std::exchange(current_attempt, std::nullopt);
-  if (!finished) {
+  if (!finished || !send_times.get_bool()) {
     return;
   }
   if (finished->unfair) {
@@ -322,6 +327,10 @@ struct component final : client_component {
   DEFINE_COMPONENT_NAME("free_run");
 
   void post_unpack() override {
+    send_times = game::register_dvar_bool(
+        "boiii_freeRunLeaderboard", true, game::dvarFlags_e::ARCHIVE,
+        "Send your Free Run times to the public leaderboards");
+
     using game::scr::scriptInstance_t;
     gsc::register_builtin(scriptInstance_t::SCRIPTINSTANCE_SERVER,
                           "FreeRunStarted", gscr_free_run_started, 0, 0);

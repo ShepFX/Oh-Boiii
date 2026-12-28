@@ -13,8 +13,8 @@ its custom map and mod download by themselves.
 - **Original progression:** you earn levels, unlocks and GobbleGums by playing,
   as in the original game
 - **Multiplayer and zombies**, with custom maps and mods
-- **Free Run leaderboards** for everyone who plays Oh-Boiii, see
-  [Free Run](#free-run)
+- **Free Run leaderboards** for everyone who plays Oh-Boiii. They show your
+  player name and times, and you can turn that off, see [Free Run](#free-run)
 - **Workshop downloads** from inside the client
 - **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
   support
@@ -122,8 +122,17 @@ above 250 FPS.
 
 Each Free Run course has a worldwide leaderboard, in the game's own leaderboard
 menu: Alpha, Sidewinder, Infected and Blackout. Your time is sent by itself when
-you finish a run, and only your best one is kept. Everyone can see your player
-name, the time, the penalties and the date, but not your player ID.
+you finish a run, and only your best one is kept.
+
+**What is sent and shown:** everyone can see your player name, the time, the
+penalties and the date. The server also stores a code made from your player ID,
+which tells players with the same name apart, but not the ID or your IP address.
+It stores nothing else about you or your PC.
+
+**To turn it off:** in the Multiplayer menu, open **OH-BOIII SETTINGS**, go to
+the **Game** tab and set **Free Run Leaderboard** to Disabled. Nothing about your
+runs is sent from then on, and you can still look at the leaderboards. Times you
+already sent stay on them.
 
 A run counts if the game is unchanged: no cheats, mods or custom scripts, and
 settings such as `timescale`, `g_speed` and `bg_gravity` at their defaults from
