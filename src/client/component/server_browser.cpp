@@ -229,9 +229,9 @@ std::optional<server> read_server(const std::string &address,
     return {};
   }
 
-  result.kind = find_kind(
-      static_cast<game::eModes>(atoi(info.get("playmode").c_str())),
-      result.map);
+  result.kind =
+      find_kind(static_cast<game::eModes>(atoi(info.get("playmode").c_str())),
+                result.map);
   result.bots = to_count(info.get("bots"));
   result.players = std::max(to_count(info.get("clients")) - result.bots, 0);
   result.max_players = to_count(info.get("sv_maxclients"));
