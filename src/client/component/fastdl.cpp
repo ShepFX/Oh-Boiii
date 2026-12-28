@@ -5,6 +5,7 @@
 #include "command.hpp"
 #include "downloads_ui.hpp"
 #include "fastdl.hpp"
+#include "lua/ui_scripting.hpp"
 #include "party.hpp"
 #include "path.hpp"
 #include "scheduler.hpp"
@@ -31,6 +32,7 @@ constexpr std::chrono::milliseconds UI_DELAY{700};
 constexpr std::chrono::seconds UNLOAD_TIMEOUT{60};
 // Loading screens can pass through the menus
 constexpr std::chrono::seconds LEFT_SERVER_DELAY{5};
+constexpr size_t MAX_SHOWN_NAME_LENGTH = 48;
 
 game::EngineDependentDvarMut cl_wwwDownload;
 
@@ -385,6 +387,7 @@ void run(const job_ptr &job) {
       return ask_about_libraries(libraries, job->content.server_name, stop);
     };
     request.release_folder = [&](const std::filesystem::path &folder) {
+      ui_scripting::forget_unsafe_lua_answer(folder);
       return unload_content(
           [folder](const game::ugc::UGCItem &loaded) {
             return is_from_folder(loaded, folder);
@@ -435,8 +438,12 @@ bool ask_about_libraries(const std::vector<std::string> &libraries,
                          const std::stop_token &stop) {
   std::string names;
   for (size_t i = 0; i < std::min<size_t>(libraries.size(), 4); ++i) {
-    names += (i ? ", " : "") +
-             libraries[i].substr(libraries[i].find_last_of('/') + 1);
+    std::string name = libraries[i].substr(libraries[i].find_last_of('/') + 1);
+    if (name.size() > MAX_SHOWN_NAME_LENGTH) {
+      // The end says what kind of file it is
+      name = "..." + name.substr(name.size() - MAX_SHOWN_NAME_LENGTH);
+    }
+    names += (i ? ", " : "") + name;
   }
   if (libraries.size() > 4) {
     names += std::format(" and {} more", libraries.size() - 4);
@@ -446,9 +453,9 @@ bool ask_about_libraries(const std::vector<std::string> &libraries,
   std::future<bool> future = answer->get_future();
   const std::uint32_t question = downloads_ui::show_confirmation(
       "Download program files?",
-      std::format("{} uses a mod with program files: {}\n\nThese can do "
-                  "anything on your PC, so only continue if you trust this "
-                  "server.",
+      std::format("The server \"{}\" uses a mod with program files: {}\n\n"
+                  "These can do anything on your PC, so only continue if you "
+                  "trust this server.",
                   server, names),
       [answer] { answer->set_value(true); },
       [answer] { answer->set_value(false); });

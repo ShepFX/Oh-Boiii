@@ -192,6 +192,7 @@ public:
     }
     this->confirm_libraries(all);
     this->fetch(all);
+    this->check_contents(all);
     for (size_t i = 0; i < results.size(); ++i) {
       if (!pending[i].empty()) {
         this->install(pending[i], results[i].folder);
@@ -600,6 +601,20 @@ private:
                     entry.file->name + "."};
     }
     return answer;
+  }
+
+  // The player was only asked about the files that are called libraries
+  void check_contents(const std::vector<pending_file> &files) const {
+    for (const pending_file &entry : files) {
+      const std::filesystem::path staged = this->staged_path(*entry.file);
+      if (!is_library(entry.file->name) && has_program_code(staged)) {
+        std::error_code ec;
+        std::filesystem::remove(staged, ec);
+        throw failure{"The server sent a program that is made to look like "
+                      "another kind of file: " +
+                      entry.file->name + ". Nothing was installed."};
+      }
+    }
   }
 
   void install(const std::vector<pending_file> &files,

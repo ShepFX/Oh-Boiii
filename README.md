@@ -133,8 +133,9 @@ Items that Steam downloaded are in
 `Steam/steamapps/workshop/content/311210/<number>/`. Copy that folder and give
 it the name of the mod or map.
 
-If a mod shows an "unsafe Lua" warning, it needs the `-unsafe-lua` argument.
-Only use that with mods you trust.
+If a mod shows an "unsafe Lua" warning, choose **Yes** only if you trust that
+mod. The answer counts for that mod until you close the game. The `-unsafe-lua`
+argument allows it for everything, including mods from servers you join.
 
 ## Hosting a server
 

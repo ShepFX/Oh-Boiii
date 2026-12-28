@@ -60,7 +60,7 @@ std::vector<std::string> find_libraries(const std::filesystem::path &folder) {
   for (std::filesystem::recursive_directory_iterator it(folder, ec), end;
        !ec && it != end; it.increment(ec)) {
     const std::string name = it->path().filename().string();
-    if (fastdl::is_library(name)) {
+    if (fastdl::is_library(name) || fastdl::has_program_code(it->path())) {
       libraries.push_back(name);
     }
   }

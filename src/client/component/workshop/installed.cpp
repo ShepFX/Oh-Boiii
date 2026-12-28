@@ -3,6 +3,7 @@
 #include "workshop.hpp"
 #include <loader/component_loader.hpp>
 
+#include <component/lua/ui_scripting.hpp>
 #include <component/scheduler.hpp>
 #include <component/toast.hpp>
 
@@ -352,6 +353,7 @@ std::filesystem::path install_folder(const std::filesystem::path &download,
   const std::filesystem::path target =
       root / (replaces ? existing.filename() : std::filesystem::path(id));
   const std::filesystem::path previous = replaces ? existing : target;
+  ui_scripting::forget_unsafe_lua_answer(target);
   std::filesystem::path backup = previous;
   backup += ".deleting";
 
