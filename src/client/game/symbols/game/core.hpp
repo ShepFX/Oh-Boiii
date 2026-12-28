@@ -223,6 +223,21 @@ WEAK symbol<void()> G_ScrEvent_LevelPreInit{0x141AF6400, 0x1402ED990};
 WEAK symbol<void()> G_ScrEvent_GameTypeStart{0x0, 0x1402EECC0};
 WEAK symbol<qboolean(level::gentity_t *ent)> G_CallSpawnEntity{0x141B18980,
                                                                0x1402F3D30};
+// Spawns an entity from the map's own data
+WEAK symbol<level::gentity_t *(level::SpawnVar *spawnVar, uint16_t index)>
+    G_CallSpawn{0x0, 0x1402F3820};
+// Makes the entity a `script_struct`, with its classname as the targetname
+WEAK symbol<void(level::SpawnVar *spawnVar)> G_SpawnVarToScriptStruct{
+    0x0, 0x1402A6690};
+WEAK symbol<uint32_t(level::SpawnVar *spawnVar)> G_SpawnScriptStruct{
+    0x0, 0x1402F4740};
+WEAK symbol<qboolean(level::SpawnVar *spawnVar, const char *key,
+                     const char *defaultString, const char **out)>
+    G_SpawnVarString{0x0, 0x1402A6E90};
+// Returns why the player is refused, or `nullptr`
+WEAK symbol<const char *(ClientNum_t clientNum, uint32_t scriptPersId)>
+    ClientConnect{0x0, 0x1402788E0};
+WEAK symbol<level::gclient_s *> g_clients{0x0, 0x1474F77B0};
 WEAK symbol<void()> G_LoadStructs{0x141B18DF0, 0x1402F4110};
 WEAK symbol<qboolean(const level::LinkerSpawnVar *spawnVar, const char *key,
                      const char *defaultString, float *out)>

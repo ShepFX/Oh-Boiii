@@ -17,6 +17,8 @@ WEAK symbol<void(scriptInstance_t inst, scr_entref_t *entref)> ScrCmd_PlaySound{
     0x141ADA8D0, 0x1402E62B0};
 WEAK symbol<void(scriptInstance_t inst, scr_entref_t *entref)>
     ScrCmd_PlaySoundToAllButPlayer{0x1415FB270, 0x140259E00};
+WEAK symbol<void(scriptInstance_t inst, scr_entref_t *entref)>
+    ScrCmd_SoundExists{0x0, 0x1402E77B0};
 } // namespace cmd
 } // namespace scr
 } // namespace game
