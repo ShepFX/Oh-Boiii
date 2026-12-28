@@ -40,6 +40,7 @@ dedicated servers.
 - [Hosting a server](#hosting-a-server)
 - [Zombies servers](#zombies-server-setup)
 - [Campaign servers](#campaign-server-setup)
+- [Dead Ops Arcade servers](#dead-ops-arcade-server-setup)
 - [Command line arguments](#command-line-arguments)
 - [Help](#help)
 - [Building from source](#building-from-source)
@@ -313,6 +314,43 @@ set sv_skip_lobby "1"
 set sv_maprotation "gametype coop map cp_mi_eth_prologue"
 set com_maxclients "4"
 ```
+
+## Dead Ops Arcade Server Setup
+
+A dedicated server can host Dead Ops Arcade for up to 4 players from version
+3.5.0. One player has played it to game over, after which a new game starts by
+itself. It hasn't been tested with several players yet. After each round the
+game waits until a player walks through an exit.
+
+It's made with campaign's files, so copy the common campaign files from
+[Campaign servers](#campaign-server-setup), and these from the `zone/` folder of
+your full game:
+
+```
+zone/cp_doa_bo3.fd
+zone/cp_doa_bo3.ff
+zone/cp_doa_bo3.xpak
+zone/cp_doa_bo3_d.xpak
+zone/cp_doa_bo3_patch.ff
+zone/cp_doa_bo3_patch.xpak
+zone/en_cp_doa_bo3.fd
+zone/en_cp_doa_bo3.ff
+zone/en_cp_doa_bo3.xpak
+zone/en_cp_doa_bo3_d.xpak
+zone/en_cp_doa_bo3_patch.ff
+```
+
+Start the server with `-nosnd`, and use these settings in its cfg:
+
+```
+set sv_lobby_mode "doa"
+set sv_skip_lobby "1"
+set sv_maprotation "gametype doa map cp_doa_bo3"
+set com_maxclients "4"
+```
+
+The server browser lists it under Zombies for players on a version newer than
+3.5.0, and under Campaign for players on 3.5.0.
 
 ## Command line arguments
 
