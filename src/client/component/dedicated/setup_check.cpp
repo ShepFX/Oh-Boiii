@@ -2,6 +2,8 @@
 
 #include <loader/component_loader.hpp>
 
+#include "setup_check.hpp"
+
 #include "../scheduler.hpp"
 #include "../workshop/workshop.hpp"
 
@@ -74,6 +76,17 @@ std::filesystem::path find_usermap(const std::string &map) {
   return {};
 }
 
+} // namespace
+
+bool is_map_installed(const std::string &map) {
+  const std::filesystem::path &game_path = game::get_game_path();
+  const std::string mod = get_mod();
+  const std::string file = map + ".ff";
+  return has_zone_file(game_path, file) ||
+         (!mod.empty() && has_zone_file(game_path / "mods" / mod, file));
+}
+
+namespace {
 void check_data_files() {
   const utils::nt::library host{};
   const std::filesystem::path data = game::get_data_path();
@@ -205,18 +218,15 @@ bool lobby_mode_fits(const std::string_view map_type,
 
 void check_map(const std::string &map, const std::string &gametype,
                const std::string &lobby_mode) {
-  const std::filesystem::path &game_path = game::get_game_path();
-  const std::string mod = get_mod();
-  const std::string file = map + ".ff";
-
-  if (!has_zone_file(game_path, file) &&
-      (mod.empty() || !has_zone_file(game_path / "mods" / mod, file))) {
+  if (!is_map_installed(map)) {
     const std::filesystem::path folder = find_usermap(map);
     if (folder.empty()) {
       warn(std::format(
           "Map '{}' was not found. Stock maps need their DLC "
           "installed, custom maps go in {}",
-          map, (game_path / "usermaps" / map / "zone" / file).string()));
+          map,
+          (game::get_game_path() / "usermaps" / map / "zone" / (map + ".ff"))
+              .string()));
     } else if (!has_workshop_json(folder)) {
       warn(std::format("Custom map '{}' in {} has no workshop.json, so the "
                        "game can't load it.",

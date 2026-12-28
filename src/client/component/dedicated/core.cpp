@@ -44,7 +44,15 @@ void spawn_server_stub(game::ControllerIndex_t controllerIndex,
   game::com::Com_SessionMode_SetGameMode(
       game::eGameModes::MATCHMAKING_PLAYLIST);
 
-  spawn_server_hook.invoke(controllerIndex, server, preload, savegame);
+  // The game's own map switch counts on the host's client having loaded the map
+  // already. There is none here, so load it like any other map
+  const bool map_switch = preload == game::MapPreload::IN_GAME;
+  spawn_server_hook.invoke(controllerIndex, server,
+                           map_switch ? game::MapPreload::NONE : preload,
+                           savegame);
+  if (map_switch) {
+    game::sv::SV_MapSwitch_MapSpawned(preload);
+  }
 }
 
 uint64_t sv_get_player_xuid_stub(const int client_num) {
