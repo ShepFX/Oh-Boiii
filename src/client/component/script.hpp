@@ -44,6 +44,8 @@ void for_each_loaded_script(const F &callback) {
   });
 }
 std::string script_path(const std::string &name);
+// False if this match has scripts of the player's own, or changed ones of ours
+bool uses_only_bundled_scripts();
 
 std::string resolve_hash(ScrVarCanonicalName_t hash);
 std::string get_source_line(const std::string &file, int32_t line_num);
