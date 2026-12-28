@@ -16,6 +16,8 @@ its custom map and mod download by themselves.
 - **Free Run leaderboards** for everyone who plays Oh-Boiii. They show your
   player name and times, and you can turn that off, see [Free Run](#free-run)
 - **Workshop downloads** from inside the client
+- **Campaign on dedicated servers**, new and tested on one mission so far, see
+  [Campaign servers](#campaign-server-setup)
 - **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
   support
 - **GSC scripting** with extra functions, see
@@ -24,8 +26,9 @@ its custom map and mod download by themselves.
 **[Download](https://github.com/ShepFX/Oh-Boiii/releases/latest)** ·
 **[Get help or report a bug](https://github.com/ShepFX/Oh-Boiii/issues)**
 
-This page describes version 3.4.0. If the download page doesn't have 3.4.0 yet,
-older versions there don't have everything listed here, such as the Free Run leaderboards.
+This page describes version 3.5.0. If the download page doesn't have 3.5.0 yet,
+older versions there don't have everything listed here, such as campaign on
+dedicated servers.
 
 ## Contents
 
@@ -36,6 +39,7 @@ older versions there don't have everything listed here, such as the Free Run lea
 - [Mods and custom maps](#mods-and-custom-maps)
 - [Hosting a server](#hosting-a-server)
 - [Zombies servers](#zombies-server-setup)
+- [Campaign servers](#campaign-server-setup)
 - [Command line arguments](#command-line-arguments)
 - [Help](#help)
 - [Building from source](#building-from-source)
@@ -262,6 +266,54 @@ zone/zm_zod_patch.ff
 - `zm_stalingrad` - Gorod Krovi
 - `zm_genesis` - Revelations
 
+## Campaign Server Setup
+
+A dedicated server can host campaign missions from version 3.5.0. This is new:
+it has been played by one player on the first mission, `cp_mi_eth_prologue`, as
+far as the scene with the security cameras and a bit beyond. The end of that
+mission, other missions and co-op with several players haven't been tested yet.
+
+### Required Files
+
+The dedicated server package has no campaign files. Copy these from the `zone/`
+folder of your full game to your server's `zone/` folder:
+
+**Common Campaign Files:**
+
+```
+zone/cp_common.fd
+zone/cp_common.ff
+zone/cp_common_all.ff
+zone/cp_patch.ff
+zone/en_cp_common.fd
+zone/en_cp_common.ff
+zone/en_cp_common_all.ff
+zone/en_cp_patch.ff
+```
+
+**Mission Files (Example: the first mission):**
+
+```
+zone/cp_mi_eth_prologue.ff
+zone/cp_mi_eth_prologue_patch.ff
+zone/en_cp_mi_eth_prologue.ff
+zone/en_cp_mi_eth_prologue_patch.ff
+```
+
+You don't need the sound files. Start the server with `-nosnd`, and players
+still hear the voices, because their own game has them.
+
+### Settings
+
+In your server's cfg, set the mode and the mission, then the number of players:
+
+```
+set sv_lobby_mode "cp"
+set sv_skip_lobby "1"
+set sv_maprotation "gametype coop map cp_mi_eth_prologue"
+set com_maxclients "4"
+```
+
 ## Command line arguments
 
 For example `oh-boiii.exe -nointro -console`.
@@ -328,7 +380,7 @@ build.bat
 The result is `build/bin/x64/Release/oh-boiii.exe`.
 
 The newest work is on the `own-client` branch. Each release has a tag, such as
-`v3.4.0`, so use `git checkout v3.4.0` before you build to get that version.
+`v3.5.0`, so use `git checkout v3.5.0` before you build to get that version.
 
 ## Credits and license
 
