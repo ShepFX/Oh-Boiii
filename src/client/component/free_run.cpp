@@ -119,6 +119,7 @@ struct server_access {
 };
 
 utils::concurrency::container<server_access> server;
+utils::concurrency::container<std::unordered_set<uint64_t>> row_ids;
 
 template <typename T, typename F>
 std::optional<T> ask_server(const F &question, const bool ignore_pause) {
@@ -343,6 +344,24 @@ std::optional<page> get_players(const int board,
                                 const std::vector<uint64_t> &ids) {
   return ask_server<page>(
       [&](client &client) { return client.get_players(board, ids); }, false);
+}
+
+uint64_t get_row_id(const std::string &player,
+                    const std::vector<uint64_t> &known_ids) {
+  for (const uint64_t id : known_ids) {
+    if (get_player_key(id) == player) {
+      return id;
+    }
+  }
+  const uint64_t id = strtoull(player.c_str(), nullptr, 16);
+  row_ids.access([id](std::unordered_set<uint64_t> &ids) { ids.insert(id); });
+  return id;
+}
+
+bool is_row_id(const uint64_t id) {
+  return row_ids.access<bool>([id](const std::unordered_set<uint64_t> &ids) {
+    return ids.contains(id);
+  });
 }
 } // namespace free_run
 

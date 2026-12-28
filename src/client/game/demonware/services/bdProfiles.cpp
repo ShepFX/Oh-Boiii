@@ -2,6 +2,7 @@
 
 #include "bdProfiles.hpp"
 
+#include "component/free_run.hpp"
 #include "component/profile_infos.hpp"
 
 namespace demonware {
@@ -27,6 +28,10 @@ void bdProfiles::getPublicInfos(service_server *server,
         profile_infos::get_profile_info(entity_id);
     if (profile) {
       profile_infos.emplace_back(entity_id, std::move(*profile));
+    } else if (free_run::is_row_id(entity_id)) {
+      // Nobody will send this one. The game turns an empty profile into its
+      // default emblem and calling card, instead of loading forever
+      profile_infos.emplace_back(entity_id, profile_infos::profile_info{});
     } else {
       missing.push_back(entity_id);
     }

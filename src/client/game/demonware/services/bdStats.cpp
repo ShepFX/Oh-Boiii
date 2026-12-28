@@ -48,18 +48,6 @@ int read_free_run_board(byte_buffer *buffer) {
   return static_cast<int>(id - FIRST_FREE_RUN_BOARD) + 1;
 }
 
-// The boards don't tell other players' IDs, so the menus get the board key as
-// one. It is as unique, and only players we asked for need their real ID
-uint64_t get_row_id(const std::string &player,
-                    const std::vector<uint64_t> &known_ids) {
-  for (const uint64_t id : known_ids) {
-    if (free_run::get_player_key(id) == player) {
-      return id;
-    }
-  }
-  return strtoull(player.c_str(), nullptr, 16);
-}
-
 void send_page(service_server *server, const uint8_t task,
                const std::optional<free_run::page> &page,
                const std::vector<uint64_t> &known_ids) {
@@ -72,7 +60,7 @@ void send_page(service_server *server, const uint8_t task,
   auto reply = server->create_reply(task);
   for (const free_run::row &row : page->rows) {
     auto result = std::make_unique<leaderboard_row>(
-        get_row_id(row.player, known_ids), row);
+        free_run::get_row_id(row.player, known_ids), row);
     reply.add(result);
   }
   reply.set_total(static_cast<uint32_t>(page->total));
