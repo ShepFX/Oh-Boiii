@@ -273,9 +273,8 @@ void submit_run(const run &run, const std::string &ticket, const size_t tries) {
 void gscr_free_run_started(game::scr::scriptInstance_t) {
   static uint64_t last_number = 0;
   const uint64_t number = ++last_number;
-  current_ticket.access([&](attempt_ticket &current) {
-    current = {.number = number};
-  });
+  current_ticket.access(
+      [&](attempt_ticket &current) { current = {.number = number}; });
   current_attempt.reset();
 
   const int board = get_board();

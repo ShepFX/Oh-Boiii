@@ -18,7 +18,7 @@ constexpr size_t MAX_ROWS = 100;
 constexpr size_t MAX_PLAYERS = 50;
 
 struct run {
-  int board{}; // 1 to 4: Alpha, Sidewinder, Infected and Blackout
+  int board{};    // 1 to 4: Alpha, Sidewinder, Infected and Blackout
   int64_t time{}; // Milliseconds, penalties included
   int faults{};
   int retries{};
@@ -56,8 +56,8 @@ public:
   using receiver = std::function<bool(std::string_view)>;
   // Sends a packet and hands over what comes back, until the receiver has it
   // all or the time is up
-  using exchange = std::function<bool(
-      const std::string &, const receiver &, std::chrono::milliseconds)>;
+  using exchange = std::function<bool(const std::string &, const receiver &,
+                                      std::chrono::milliseconds)>;
 
   explicit client(exchange exchange) : exchange_(std::move(exchange)) {}
 

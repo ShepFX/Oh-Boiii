@@ -84,8 +84,10 @@ size_t get_character_length(const std::string_view text) {
 } // namespace
 
 std::string get_player_key(const uint64_t player_id) {
-  return utils::string::to_lower(utils::cryptography::sha256::compute(
-             std::format("Oh-Boiii leaderboard player\n{}", player_id), true))
+  return utils::string::to_lower(
+             utils::cryptography::sha256::compute(
+                 std::format("Oh-Boiii leaderboard player\n{}", player_id),
+                 true))
       .substr(0, 16);
 }
 
@@ -145,13 +147,13 @@ std::optional<std::string> client::get_ticket(const int board,
                                               const uint64_t player_id) {
   std::string ticket;
   const std::scoped_lock lock(mutex_);
-  if (!ask_with_nonce(
-          "scoreStart", std::format("{} {}", board, get_player_key(player_id)),
-          "scoreTicket", [&](const std::string_view text) {
-            ticket = text;
-            return !ticket.empty() && ticket.size() <= 128 &&
-                   ticket.find_first_of(" \n") == std::string::npos;
-          })) {
+  if (!ask_with_nonce("scoreStart",
+                      std::format("{} {}", board, get_player_key(player_id)),
+                      "scoreTicket", [&](const std::string_view text) {
+                        ticket = text;
+                        return !ticket.empty() && ticket.size() <= 128 &&
+                               ticket.find_first_of(" \n") == std::string::npos;
+                      })) {
     return std::nullopt;
   }
   return ticket;
@@ -165,9 +167,8 @@ client::submit(const run &run, const std::string &ticket,
   const std::string message = std::format(
       "Oh-Boiii: my Free Run time\n{}\n{}\n{}\n{}\n{}\n{}\n{}", run.board,
       ticket, run.time, run.faults, run.retries, run.bullets, clean);
-  const std::string signature =
-      utils::string::dump_hex(
-          utils::cryptography::ecc::sign_message(key, message), "");
+  const std::string signature = utils::string::dump_hex(
+      utils::cryptography::ecc::sign_message(key, message), "");
 
   submission result{};
   const std::scoped_lock lock(mutex_);
@@ -175,7 +176,8 @@ client::submit(const run &run, const std::string &ticket,
           "scoreSubmit",
           std::format("{} {} {} {} {} {} {} {} {}", run.board, ticket, run.time,
                       run.faults, run.retries, run.bullets,
-                      utils::string::dump_hex(key.get_public_key(), ""), signature, clean),
+                      utils::string::dump_hex(key.get_public_key(), ""),
+                      signature, clean),
           "scoreResult", [&](std::string_view text) {
             const std::string_view outcome = take(text);
             if (outcome == "refused") {
@@ -201,8 +203,7 @@ void client::forget_server() {
 bool client::ask(const std::string &command, const std::string &details,
                  const std::string &answer, const reader &read,
                  const int attempts) {
-  const std::string request =
-      utils::cryptography::random::get_challenge();
+  const std::string request = utils::cryptography::random::get_challenge();
   const std::string packet = std::format("{}{} {} {}{}", PACKET_START, command,
                                          VERSION, request, details);
   const std::string start =
@@ -263,30 +264,30 @@ std::optional<page> client::ask_for_rows(const std::string &command,
   page result{};
   std::map<size_t, std::vector<row>> parts;
   const std::scoped_lock lock(mutex_);
-  if (!ask_with_nonce(
-          command, std::format("{} {}", board, details), "scoreRows",
-          [&](std::string_view text) {
-            std::string_view header = take(text, '\n');
-            int answered_board{};
-            size_t part{};
-            size_t part_count{};
-            if (!take_number(header, answered_board) ||
-                answered_board != board || !take_number(header, result.total) ||
-                !take_number(header, part) ||
-                !take_number(header, part_count) || part == 0 ||
-                part > part_count || part_count > MAX_PARTS) {
-              return false;
-            }
-            std::vector<row> &rows = parts[part];
-            rows.clear();
-            while (!text.empty()) {
-              row row{};
-              if (read_row(take(text, '\n'), board, row)) {
-                rows.push_back(std::move(row));
-              }
-            }
-            return parts.size() == part_count;
-          })) {
+  if (!ask_with_nonce(command, std::format("{} {}", board, details),
+                      "scoreRows", [&](std::string_view text) {
+                        std::string_view header = take(text, '\n');
+                        int answered_board{};
+                        size_t part{};
+                        size_t part_count{};
+                        if (!take_number(header, answered_board) ||
+                            answered_board != board ||
+                            !take_number(header, result.total) ||
+                            !take_number(header, part) ||
+                            !take_number(header, part_count) || part == 0 ||
+                            part > part_count || part_count > MAX_PARTS) {
+                          return false;
+                        }
+                        std::vector<row> &rows = parts[part];
+                        rows.clear();
+                        while (!text.empty()) {
+                          row row{};
+                          if (read_row(take(text, '\n'), board, row)) {
+                            rows.push_back(std::move(row));
+                          }
+                        }
+                        return parts.size() == part_count;
+                      })) {
     return std::nullopt;
   }
   for (auto &[part, rows] : parts) {
