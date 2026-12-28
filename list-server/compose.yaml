@@ -10,6 +10,10 @@ services:
     network_mode: host
     environment:
       LISTEN: ${LISTEN:-0.0.0.0:20810}
+      # Free Run times
+      SCORES: /data/scores.jsonl
+    volumes:
+      - scores:/data
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -18,3 +22,6 @@ services:
       options:
         max-size: 10m
         max-file: "3"
+
+volumes:
+  scores:
