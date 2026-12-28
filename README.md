@@ -22,7 +22,7 @@ its custom map and mod download by themselves.
 **[Download](https://github.com/ShepFX/Oh-Boiii/releases/latest)** ·
 **[Get help or report a bug](https://github.com/ShepFX/Oh-Boiii/issues)**
 
-This page describes version 3.3.0. If the download page doesn't have 3.3.0 yet,
+This page describes version 3.3.1. If the download page doesn't have 3.3.1 yet,
 older versions there don't have everything listed here, such as FSR.
 
 ## Contents
@@ -304,7 +304,7 @@ build.bat
 The result is `build/bin/x64/Release/oh-boiii.exe`.
 
 The newest work is on the `own-client` branch. Each release has a tag, such as
-`v3.3.0`, so use `git checkout v3.3.0` before you build to get that version.
+`v3.3.1`, so use `git checkout v3.3.1` before you build to get that version.
 
 ## Credits and license
 

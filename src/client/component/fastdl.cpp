@@ -458,7 +458,7 @@ bool ask_about_libraries(const std::vector<std::string> &libraries,
                   "trust this server.",
                   server, names),
       [answer] { answer->set_value(true); },
-      [answer] { answer->set_value(false); });
+      [answer] { answer->set_value(false); }, true);
   const std::optional<bool> allowed = wait_for(future, stop);
   if (!allowed) {
     // Don't leave it on the screen after a cancel

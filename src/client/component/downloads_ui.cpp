@@ -64,7 +64,8 @@ void cancel() { call(get_state().on_cancel); }
 std::uint32_t show_confirmation(const std::string &title,
                                 const std::string &message,
                                 std::function<void()> on_yes,
-                                std::function<void()> on_no) {
+                                std::function<void()> on_no,
+                                const bool starts_on_no) {
   std::function<void()> replaced;
   std::uint32_t id{};
   state_.access([&](ui_state &ui) {
@@ -72,7 +73,7 @@ std::uint32_t show_confirmation(const std::string &title,
       replaced = std::move(ui.question->on_no);
     }
     id = ++ui.last_id;
-    ui.question = {{id, title, message},
+    ui.question = {{id, title, message, starts_on_no},
                    std::move(on_yes),
                    std::move(on_no),
                    clock::now()};
