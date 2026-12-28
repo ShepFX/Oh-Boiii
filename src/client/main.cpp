@@ -517,14 +517,42 @@ bool can_write_next_to(const std::filesystem::path &file) {
   return true;
 }
 
+// Windows loads DLLs from the folder of the exe first, and that's often a
+// downloads folder. The copy that gets admin rights starts from a new folder
+// with nothing else in it.
+std::filesystem::path create_empty_folder() {
+  uint64_t number{};
+  utils::cryptography::random::get_data(&number, sizeof(number));
+  const std::filesystem::path folder =
+      game::get_appdata_path() / std::format("patch-{:016x}", number);
+  std::error_code ec;
+  std::filesystem::create_directories(folder.parent_path(), ec);
+  if (!std::filesystem::create_directory(folder, ec)) {
+    throw std::runtime_error("Oh-Boiii couldn't create a folder in " +
+                             folder.parent_path().string());
+  }
+  return folder;
+}
+
 // Only the file swap gets admin rights. The game itself keeps running without
 // them.
 void install_supported_client_binary_as_admin(
     const std::filesystem::path &client_binary) {
-  const std::wstring self = utils::nt::library::get_by_address(
-                                &install_supported_client_binary_as_admin)
-                                .get_path()
-                                .wstring();
+  const std::filesystem::path self =
+      utils::nt::library::get_by_address(
+          &install_supported_client_binary_as_admin)
+          .get_path();
+  const std::filesystem::path folder = create_empty_folder();
+  const auto _ = gsl_lite::finally([&folder] {
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+  });
+  const std::filesystem::path installer = folder / BRAND_FILE_NAME ".exe";
+  if (CopyFileW(self.wstring().c_str(), installer.wstring().c_str(), TRUE) ==
+      FALSE) {
+    throw std::runtime_error("Oh-Boiii couldn't copy itself to " +
+                             folder.string());
+  }
   const std::wstring game_folder = std::filesystem::current_path().wstring();
   const std::wstring arguments =
       L"-" + utils::string::convert(INSTALL_CLIENT_PATCH_FLAG);
@@ -533,7 +561,7 @@ void install_supported_client_binary_as_admin(
   info.cbSize = sizeof(info);
   info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
   info.lpVerb = L"runas";
-  info.lpFile = self.c_str();
+  info.lpFile = installer.c_str();
   info.lpParameters = arguments.c_str();
   info.lpDirectory = game_folder.c_str();
   info.nShow = SW_SHOWNORMAL;

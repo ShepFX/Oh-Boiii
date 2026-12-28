@@ -22,6 +22,9 @@
 #include <component/workshop/workshop.hpp>
 
 #include "utils/pe.hpp"
+#include <fastdl/content.hpp>
+#include <server_browser/server_view.hpp>
+#include <utils/approvals.hpp>
 #include <utils/flags.hpp>
 #include <utils/hook.hpp>
 #include <utils/io.hpp>
@@ -48,24 +51,62 @@ using namespace game::lua::hks;
 namespace ui_scripting {
 static std::atomic<bool> ui_initialized = false;
 
-static std::atomic<bool> unsafe_function_called_message_shown = false;
-static std::atomic<bool> unsafe_lua_approved_for_session = false;
+namespace {
+utils::approvals unsafe_lua_answers;
 
-bool show_unsafe_lua_dialog() {
-  if (game::allow_unsafe_lua()) {
+std::string to_source(const std::filesystem::path &folder) {
+  return utils::string::to_lower(folder.lexically_normal().generic_string());
+}
+
+struct loaded_code {
+  utils::approvals::sources sources;
+  std::string description;
+};
+
+loaded_code get_loaded_code() {
+  loaded_code result{};
+  const auto add = [&result](std::string source, const std::string_view kind,
+                             const std::string_view name) {
+    result.sources.insert(std::move(source));
+    // The name is up to whoever made it, so it mustn't look like our own text
+    std::string shown =
+        server_browser::strip_colors(server_browser::clean_text(name, 64));
+    std::erase(shown, '"');
+    result.description += std::format("  - {} \"{}\"\n", kind, shown);
+  };
+  const auto add_item = [&add](const UGCItem &item,
+                               const std::string_view kind) {
+    // This one only stands for the folder that custom maps are in
+    if (!item.publisherId[0] || item.publisherId == "usermaps"sv) {
+      return false;
+    }
+    add(item.absolutePathZoneFiles[0]
+            ? to_source(item.absolutePathZoneFiles)
+            : std::format("{}:{}", kind, item.publisherId),
+        kind, item.title[0] ? item.title : item.publisherId);
     return true;
-  }
-  bool not_loaded = false;
-  if (!unsafe_function_called_message_shown.compare_exchange_strong(not_loaded,
-                                                                    true)) {
-    return unsafe_lua_approved_for_session.load(std::memory_order_acquire);
-  }
+  };
 
-  const int32_t result = MessageBoxA(
-      nullptr,
-      "The map/mod you are playing tried to run code that can be "
-      "unsafe.\n\n"
-      "This can include:\n"
+  add_item(*active_mod, "Mod");
+  if (!add_item(*active_usermap, "Map")) {
+    const std::string map{
+        game::get_dvar_string("ui_mapname").value_or(std::string_view{})};
+    if (!map.empty() && map != "core_frontend" &&
+        !workshop::is_stock_map(map)) {
+      add("map:" + utils::string::to_lower(map), "Map", map);
+    }
+  }
+  if (result.sources.empty()) {
+    result.sources.insert("own scripts");
+    result.description = "  - Lua scripts in your own " BRAND_NAME " folders\n";
+  }
+  return result;
+}
+
+bool ask_about_unsafe_lua(const std::string &description) {
+  const std::string message =
+      "This tried to run code that can be unsafe:\n" + description +
+      "\nThis can include:\n"
       "  - Writing or reading files on your system\n"
       "  - Accessing environment variables\n"
       "  - Running system commands\n"
@@ -74,19 +115,40 @@ bool show_unsafe_lua_dialog() {
       "integrating third party software like Discord, or fetching data "
       "from a server.\n\n"
       "However, malicious mods could use these to harm your system.\n\n"
-      "Do you want to enable unsafe lua functions for this session?\n\n"
-      "Click 'Yes' to enable for this session only.\n"
-      "Click 'No' to keep them blocked (recommended if you don't trust "
-      "this mod).",
-      "Unsafe Lua Function Called",
-      MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
+      "Do you want to allow it?\n\n"
+      "Click 'Yes' to allow only what is listed above, until you close the "
+      "game.\n"
+      "Click 'No' to keep it blocked (recommended if you don't trust it).";
+  return MessageBoxA(nullptr, message.c_str(), "Unsafe Lua Function Called",
+                     MB_YESNO | MB_ICONWARNING | MB_TOPMOST |
+                         MB_SETFOREGROUND) == IDYES;
+}
+} // namespace
 
-  if (result == IDYES) {
-    unsafe_lua_approved_for_session.store(true, std::memory_order_release);
+bool may_use_unsafe_lua() {
+  if (game::allow_unsafe_lua()) {
     return true;
   }
 
-  return false;
+  const loaded_code loaded = get_loaded_code();
+  const utils::approval answer = unsafe_lua_answers.get(loaded.sources);
+  if (answer != utils::approval::unknown) {
+    return answer == utils::approval::granted;
+  }
+
+  // Another thread can get here while the question is open
+  static std::atomic<bool> asking{false};
+  if (asking.exchange(true)) {
+    return false;
+  }
+  const auto _ = gsl_lite::finally([] { asking = false; });
+  const bool allowed = ask_about_unsafe_lua(loaded.description);
+  unsafe_lua_answers.set(loaded.sources, allowed);
+  return allowed;
+}
+
+void forget_unsafe_lua_answer(const std::filesystem::path &folder) {
+  unsafe_lua_answers.forget_folder(to_source(folder));
 }
 
 namespace {
@@ -964,8 +1026,7 @@ luaReturnCount_e lua_stub_func([[maybe_unused]] lua_State *l) {
 
 template <ConstString Name>
 luaReturnCount_e lua_unsafe_function_require_permissions(lua_State *luaVM) {
-  if (unsafe_lua_approved_for_session.load(std::memory_order_acquire) ||
-      show_unsafe_lua_dialog()) {
+  if (may_use_unsafe_lua()) {
     return unsafe_function_detours[Name].template invoke<luaReturnCount_e>(
         luaVM);
   }
@@ -1051,9 +1112,7 @@ void patch_unsafe_lua_functions() {
   Lua_CoD_LuaCall_OpenURL_hook.create(api::Lua_CoD_LuaCall_OpenURL,
                                       open_url_stub);
 
-  if (utils::flags::has_flag("unsafe-lua")) {
-    unsafe_lua_approved_for_session.store(true, std::memory_order_release);
-  } else {
+  if (!game::allow_unsafe_lua()) {
     // Do not allow the HKS vm to open LUA's libraries
     // Disable unsafe functions (debug library stays completely blocked)
     utils::hook::jump(luaopen_debug,
@@ -1770,6 +1829,12 @@ luaReturnCount_e load_dll_skip_blacklisted(lua_State *s, const char *filename,
     const std::filesystem::path file_basename = file_path.filename();
     const std::string file_basename_str = file_basename.generic_string();
     const std::string library_name = remove_extension(file_basename_str);
+
+    // Windows would load it whatever it's called, but the player is only asked
+    // about downloads that are called libraries
+    if (!fastdl::is_library(file_basename_str)) {
+      STUB_LOAD("not a library");
+    }
 
     if (BLACKLISTED_DLLS.contains(std::string_view(library_name))) {
       STUB_LOAD("blacklisted");

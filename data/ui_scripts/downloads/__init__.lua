@@ -202,7 +202,7 @@ local function findTopMenu(root)
   return top
 end
 
-local function openQuestion(root, controller, id, title, message)
+local function openQuestion(root, controller, id, title, message, startsOnNo)
   local menu = findTopMenu(root)
   if not menu then
     return false
@@ -230,7 +230,7 @@ local function openQuestion(root, controller, id, title, message)
     [CoD.OverlayUtility.GoBackPropertyName] = CoD.OverlayUtility.DefaultGoBack,
     listDatasource = function()
       DataSources.ClientQuestionList = DataSourceHelpers.ListSetup("ClientQuestionList", function()
-        return { button("YES", true, true), button("NO", false, false) }
+        return { button("YES", true, not startsOnNo), button("NO", false, startsOnNo) }
       end, true)
       return "ClientQuestionList"
     end,
@@ -300,8 +300,15 @@ local function update(root)
     canAsk = true
   elseif state.question_id ~= handledQuestion then
     handledQuestion = state.question_id
-    local ok, opened =
-      pcall(openQuestion, root, controller, state.question_id, state.question_title, state.question_message)
+    local ok, opened = pcall(
+      openQuestion,
+      root,
+      controller,
+      state.question_id,
+      state.question_title,
+      state.question_message,
+      state.question_starts_on_no
+    )
     canAsk = ok and opened
     if not ok then
       printLine("Could not show a question: " .. tostring(opened))

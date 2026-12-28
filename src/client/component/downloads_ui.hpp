@@ -31,6 +31,8 @@ struct question {
   std::uint32_t id{};
   std::string title;
   std::string message;
+  // The menus highlight YES otherwise, which a stray Enter would accept
+  bool starts_on_no{};
 };
 
 // A new question replaces the current one, which counts as a "no"
@@ -38,7 +40,8 @@ struct question {
 std::uint32_t show_confirmation(const std::string &title,
                                 const std::string &message,
                                 std::function<void()> on_yes,
-                                std::function<void()> on_no = {});
+                                std::function<void()> on_no = {},
+                                bool starts_on_no = false);
 std::optional<question> get_question();
 void answer(std::uint32_t id, bool yes);
 

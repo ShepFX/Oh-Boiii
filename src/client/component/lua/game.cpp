@@ -445,6 +445,7 @@ luaReturnCount_e polldownloads(lua_State *luaVM) {
       row.set("question_id", static_cast<int32_t>(question->id));
       row.set("question_title", question->title);
       row.set("question_message", question->message);
+      row.set("question_starts_on_no", question->starts_on_no);
     }
     return row;
   });

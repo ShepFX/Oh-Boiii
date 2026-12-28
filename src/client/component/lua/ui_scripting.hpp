@@ -14,9 +14,10 @@ using namespace game::lua::hks;
 
 extern std::atomic<bool> ui_initialized;
 
-extern std::atomic<bool> unsafe_function_called_message_shown;
-extern std::atomic<bool> unsafe_lua_approved_for_session;
-bool show_unsafe_lua_dialog();
+// Asks the player once for each map or mod
+bool may_use_unsafe_lua();
+// Has to be called before the files in this folder change
+void forget_unsafe_lua_answer(const std::filesystem::path &folder);
 
 void start_hot_reload(const std::string &path);
 void check_hot_reload();
