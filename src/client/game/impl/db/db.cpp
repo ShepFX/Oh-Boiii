@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "db.hpp"
+#include "image_slots.hpp"
 
 namespace game {
 namespace db {
@@ -340,6 +341,10 @@ void DB_InitBSPGlobals_Impl() {
 }
 
 static std::mutex asset_alloc_mutex;
+std::unique_lock<std::mutex> lock_asset_pools() {
+  return std::unique_lock(asset_alloc_mutex);
+}
+
 void *DB_AssetPoolAlloc_Impl(XAssetType type) {
   // PATCH: disallow concurrent allocations in case of concurrent pool
   // reallocation
@@ -352,6 +357,9 @@ void *DB_AssetPoolAlloc_Impl(XAssetType type) {
   }
   if (pool->isSingleton) {
     return pool->pool;
+  }
+  if (type == XAssetType::IMAGE) {
+    return image_slots::take();
   }
 
   // PATCH: expand asset pool if we have reached capacity
