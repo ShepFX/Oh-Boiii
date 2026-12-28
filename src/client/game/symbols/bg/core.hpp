@@ -76,6 +76,11 @@ WEAK symbol<void(move::pmove_t *pm, vehicle::VehicleState *vehicleState,
                  const cm::GroundTrace *groundTrace, bool gravity, float dt)>
     BG_VehicleAirMove{0x0, 0x1406CD500};
 
+// How far into an animation it reaches a notetrack, from 0 to 1
+WEAK symbol<float(const void *anims, int32_t animIndex,
+                  scr::ScrString_t notetrack)>
+    BG_GetNotetrackFraction{0x1422C8F90, 0x1405A2D20};
+
 WEAK symbol<uint8_t> BG_PrintClientFieldMismatches_PrintfCall{0x140136987, 0x0};
 } // namespace bg
 } // namespace game
