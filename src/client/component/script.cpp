@@ -2,6 +2,8 @@
 
 #include "script.hpp"
 
+#include <bundled_data.hpp>
+
 #include <component/dump.hpp>
 #include <component/game_event.hpp>
 #include <component/gsc/compiler/compiler.hpp>
@@ -415,6 +417,10 @@ ScriptParseTree *get_loaded_script(const std::string &name) {
 std::mutex script_paths_mutex;
 std::unordered_map<std::string, std::string> script_paths;
 
+std::atomic_bool only_bundled_scripts{true};
+
+bool uses_only_bundled_scripts() { return only_bundled_scripts; }
+
 std::string script_path(const std::string &name) {
   std::scoped_lock lock(script_paths_mutex);
   const auto it = script_paths.find(name);
@@ -786,6 +792,9 @@ void load_scripts_directory(
 
       std::string data;
       if (utils::io::read_file(script, &data)) {
+        if (!bundled_data::is_original(path, data)) {
+          only_bundled_scripts = false;
+        }
         load_script_file(data, script, name);
       }
     };
@@ -957,6 +966,7 @@ void load_scripts() {
     std::scoped_lock lock(script_paths_mutex);
     script_paths.clear();
   }
+  only_bundled_scripts = true;
   // The "scripts" tree is for overriding stock scripts the game uses
   load_tree("scripts", false);
   // The "custom_scripts" tree is for new scripts we must execute

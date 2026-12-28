@@ -71,11 +71,14 @@ type service struct {
 	lobbies map[string]lobby
 	players map[uint64]presence
 	asks    map[string]ask
+	scores  *scoreBook
 
 	packets  *limiter
 	listings *limiter
 	invites  *limiter
 	asking   *limiter
+	scoring  *limiter
+	proving  *limiter
 }
 
 func newService(send func(netip.AddrPort, []byte), log *slog.Logger) *service {
@@ -89,6 +92,7 @@ func newService(send func(netip.AddrPort, []byte), log *slog.Logger) *service {
 		lobbies: map[string]lobby{},
 		players: map[uint64]presence{},
 		asks:    map[string]ask{},
+		scores:  newScoreBook(),
 
 		packets: newLimiter(100, 400),
 		// A list reply is far larger than its request, so without a tight
@@ -96,7 +100,10 @@ func newService(send func(netip.AddrPort, []byte), log *slog.Logger) *service {
 		listings: newLimiter(2, 10),
 		invites:  newLimiter(0.5, 10),
 		// The host checks a signature for these.
-		asking: newLimiter(5, 60),
+		asking:  newLimiter(5, 60),
+		scoring: newLimiter(5, 60),
+		// Checking a signature is the only slow thing the server does itself
+		proving: newLimiter(0.2, 10),
 	}
 }
 
@@ -129,6 +136,8 @@ func (s *service) handle(from netip.AddrPort, packet []byte, now time.Time) {
 		s.answerAsk(from, payload, now)
 	case "friendinvite":
 		s.invitePlayer(from, payload, now)
+	case "scorehello", "scoretop", "scoreplayers", "scorestart", "scoresubmit":
+		s.handleScores(from, command, payload, now)
 	}
 }
 
@@ -441,4 +450,6 @@ func (s *service) expire(now time.Time) {
 	s.listings.expire(now)
 	s.invites.expire(now)
 	s.asking.expire(now)
+	s.scoring.expire(now)
+	s.proving.expire(now)
 }

@@ -113,4 +113,19 @@ void install() {
 
   utils::io::write_file(state_file, new_state);
 }
+
+bool is_original(const std::string &name, const std::string &data) {
+  static const std::unordered_map<std::string, std::string> hashes = [] {
+    std::unordered_map<std::string, std::string> result;
+    const std::string blob = utils::nt::load_resource(BUNDLED_DATA);
+    for (const entry &item : parse(blob)) {
+      result.emplace(item.name, utils::cryptography::sha256::compute(
+                                    std::string(item.data)));
+    }
+    return result;
+  }();
+  const auto found = hashes.find(name);
+  return found != hashes.end() &&
+         found->second == utils::cryptography::sha256::compute(data);
+}
 } // namespace bundled_data

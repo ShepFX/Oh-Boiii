@@ -13,6 +13,8 @@ its custom map and mod download by themselves.
 - **Original progression:** you earn levels, unlocks and GobbleGums by playing,
   as in the original game
 - **Multiplayer and zombies**, with custom maps and mods
+- **Free Run leaderboards** for everyone who plays Oh-Boiii. They show your
+  player name and times, and you can turn that off, see [Free Run](#free-run)
 - **Workshop downloads** from inside the client
 - **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
   support
@@ -22,14 +24,15 @@ its custom map and mod download by themselves.
 **[Download](https://github.com/ShepFX/Oh-Boiii/releases/latest)** ·
 **[Get help or report a bug](https://github.com/ShepFX/Oh-Boiii/issues)**
 
-This page describes version 3.3.1. If the download page doesn't have 3.3.1 yet,
-older versions there don't have everything listed here, such as FSR.
+This page describes version 3.4.0. If the download page doesn't have 3.4.0 yet,
+older versions there don't have everything listed here, such as the Free Run leaderboards.
 
 ## Contents
 
 - [Install](#install)
 - [Joining a server](#joining-a-server)
 - [Graphics](#graphics)
+- [Free Run](#free-run)
 - [Mods and custom maps](#mods-and-custom-maps)
 - [Hosting a server](#hosting-a-server)
 - [Zombies servers](#zombies-server-setup)
@@ -114,6 +117,27 @@ shimmer or look harsh, lower **FSR Sharpness**.
 
 You can raise the FPS limit in the same settings, but movement can feel off
 above 250 FPS.
+
+## Free Run
+
+Each Free Run course has a worldwide leaderboard, in the game's own leaderboard
+menu: Alpha, Sidewinder, Infected and Blackout. Your time is sent by itself when
+you finish a run, and only your best one is kept.
+
+**What is sent and shown:** everyone can see your player name, the time, the
+penalties and the date. The server also stores a code made from your player ID,
+which tells players with the same name apart, but not the ID or your IP address.
+It stores nothing else about you or your PC.
+
+**To turn it off:** in the Multiplayer menu, open **OH-BOIII SETTINGS**, go to
+the **Game** tab and set **Free Run Leaderboard** to Disabled. Nothing about your
+runs is sent from then on, and you can still look at the leaderboards. Times you
+already sent stay on them.
+
+A run counts if the game is unchanged: no cheats, mods or custom scripts, and
+settings such as `timescale`, `g_speed` and `bg_gravity` at their defaults from
+start to finish. If a run doesn't count, the game says why. It also needs to
+reach the leaderboard when the run starts.
 
 ## Mods and custom maps
 
@@ -304,7 +328,7 @@ build.bat
 The result is `build/bin/x64/Release/oh-boiii.exe`.
 
 The newest work is on the `own-client` branch. Each release has a tag, such as
-`v3.3.1`, so use `git checkout v3.3.1` before you build to get that version.
+`v3.4.0`, so use `git checkout v3.4.0` before you build to get that version.
 
 ## Credits and license
 
