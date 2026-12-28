@@ -133,11 +133,11 @@ RUN find /usr/lib* \
         -not -iname "libc*" \
         \) -delete 2>/dev/null
 
-ARG BOIII_FREE_SCRIPTS="/opt/boiii-free-scripts"
+ARG OH_BOIII_SCRIPTS="/opt/oh-boiii-scripts"
 # Copy scripts, generate the x86_64-unknown-windows-msvc target triple sysroot, then remove scripts
-COPY "./scripts/unix" "${BOIII_FREE_SCRIPTS}" 
-RUN "${BOIII_FREE_SCRIPTS}/gen-sysroot.sh" \
+COPY "./scripts/unix" "${OH_BOIII_SCRIPTS}" 
+RUN "${OH_BOIII_SCRIPTS}/gen-sysroot.sh" \
         --prune \
         --output "${WINDOWS_MSVC_SYSROOT}" && \
-        rm -rf "${BOIII_FREE_SCRIPTS}" 
+        rm -rf "${OH_BOIII_SCRIPTS}" 
 ENV WINDOWS_MSVC_SYSROOT="${WINDOWS_MSVC_SYSROOT}"

@@ -1,6 +1,6 @@
 services:
   base:
-    image: boiii-free-dev:latest
+    image: oh-boiii-dev:latest
     build:
       context: .
       dockerfile: Dockerfile.dev

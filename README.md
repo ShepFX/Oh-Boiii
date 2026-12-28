@@ -1,5 +1,7 @@
 # Oh-Boiii
 
+![Oh-Boiii: a masked operator in a combat helmet](docs/images/oh-boiii.jpg)
+
 A client and dedicated server for Call of Duty: Black Ops III. Join a server and
 its custom map and mod download by themselves.
 
@@ -311,7 +313,15 @@ are in this repository's history. The Workshop downloader is by
 [Likeicareaboutit](https://github.com/Likeicareaboutit). It's under the
 [GPL-3.0 license](LICENSE), like the original.
 
+It also uses [AMD FSR 1](src/client/component/fsr/shaders/fsr1.hlsl) under the
+MIT license, and the Barlow Condensed and Noto fonts under the
+[SIL Open Font License](data/launcher/fonts/OFL.txt). The libraries in `deps`
+have their own licenses.
+
 ## Disclaimer
+
+Oh-Boiii is not affiliated with or endorsed by Activision or Treyarch. Call of
+Duty and Black Ops are trademarks of Activision.
 
 This software has been created purely for the purposes of academic research and
 to preserve access to Call of Duty: Black Ops III multiplayer and zombies modes.
