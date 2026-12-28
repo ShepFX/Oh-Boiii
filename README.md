@@ -13,6 +13,8 @@ its custom map and mod download by themselves.
 - **Original progression:** you earn levels, unlocks and GobbleGums by playing,
   as in the original game
 - **Multiplayer and zombies**, with custom maps and mods
+- **Free Run leaderboards** for everyone who plays Oh-Boiii, see
+  [Free Run](#free-run)
 - **Workshop downloads** from inside the client
 - **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
   support
@@ -30,6 +32,7 @@ older versions there don't have everything listed here, such as FSR.
 - [Install](#install)
 - [Joining a server](#joining-a-server)
 - [Graphics](#graphics)
+- [Free Run](#free-run)
 - [Mods and custom maps](#mods-and-custom-maps)
 - [Hosting a server](#hosting-a-server)
 - [Zombies servers](#zombies-server-setup)
@@ -114,6 +117,18 @@ shimmer or look harsh, lower **FSR Sharpness**.
 
 You can raise the FPS limit in the same settings, but movement can feel off
 above 250 FPS.
+
+## Free Run
+
+Each Free Run course has a worldwide leaderboard, in the game's own leaderboard
+menu: Alpha, Sidewinder, Infected and Blackout. Your time is sent by itself when
+you finish a run, and only your best one is kept. Everyone can see your player
+name, the time, the penalties and the date, but not your player ID.
+
+A run counts if the game is unchanged: no cheats, mods or custom scripts, and
+settings such as `timescale`, `g_speed` and `bg_gravity` at their defaults from
+start to finish. If a run doesn't count, the game says why. It also needs to
+reach the leaderboard when the run starts.
 
 ## Mods and custom maps
 
