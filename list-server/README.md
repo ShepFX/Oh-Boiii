@@ -36,7 +36,7 @@ go run . -query list.example.com:20810
 ## Free Run times
 
 `-scores <file>`, or `SCORES`, names the file with the times. The compose file
-keeps it in a volume. Without it the leaderboards are off.
+keeps it in a volume. Without it, times are forgotten at a restart.
 
 There is one board per course, with each player's best run, up to 5000 players.
 A line of the file holds the course, the time, faults, retries, bullet penalties,
