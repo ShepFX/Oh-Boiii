@@ -20,13 +20,12 @@ body:
         - Other
     validations:
       required: true
-  - type: dropdown
+  - type: input
     id: version
     attributes:
       label: Oh-Boiii Version
       description: "What version of Oh-Boiii are you reporting this bug for?"
-      options:
-        - v0.0.1 (Latest)
+      placeholder: "3.3.0"
     validations:
       required: true
   - type: dropdown
@@ -36,14 +35,12 @@ body:
       description: |
         Which environment are you using to report this bug? Please select multiple if you confirm the bug impacts multiple environments.
 
-        **IMPORTANT NOTE:** Microsoft Windows 7 and 32-bit operating systems are not supported by this project.
+        **IMPORTANT NOTE:** Oh-Boiii needs 64-bit Windows 10 or newer, or Linux with Proton.
       multiple: true
       options:
         - Linux
         - Microsoft Windows 11 (64-Bit)
         - Microsoft Windows 10 (64-Bit)
-        - Microsoft Windows 8.1 (64-Bit)
-        - Microsoft Windows 8 (64-Bit)
         - Windows Server 2022
         - Windows Server 2019
         - Windows Server 2016
@@ -54,7 +51,7 @@ body:
     id: reproducibility-rate
     attributes:
       label: Reproducibility Rate
-      description: "How many often have you or others been able to reproduce this bug/error, using the exact steps provided below?"
+      description: "How often have you or others been able to reproduce this bug/error, using the exact steps provided below?"
       options:
         - "High: The bug can (almost) always be reproduced"
         - "Medium: The bug can be reproduced intermittently"
