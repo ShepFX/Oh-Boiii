@@ -170,6 +170,9 @@ argument allows it for everything, including mods from servers you join.
 3. Set the server's name, maps and rules in `zone/dedicated.cfg`. Names can have
    colors, for example `set live_steam_server_name "^6My ^7Server"`. `^1` is
    red, `^2` green, `^3` yellow, `^4` blue, `^5` cyan, `^6` pink and `^7` white.
+   To replace the "Server" in front of the server's own chat messages, add a line
+   such as `set sv_sayname "^2Shep"`. It has room for 29 characters, colors
+   included.
 4. Allow the server's port, 27017 unless you change it, in the firewall and
    router. The game uses **UDP**, and downloads for players use **TCP**.
 5. Start it, and watch the console for errors:

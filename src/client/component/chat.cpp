@@ -23,6 +23,11 @@ namespace chat {
 namespace {
 game::EngineDependentDvar g_deadChat;
 game::EngineDependentDvar sv_sayname;
+
+constexpr const char *DEFAULT_SAY_NAME = "Server";
+// The game keeps names in 32 bytes
+constexpr size_t MAX_SAY_NAME_LENGTH = 31;
+
 game::lobby::AtomicLobbyClientPool<bool> muted_clients{};
 
 std::optional<game::ClientNum_t> parse_client_num(const char *value) {
@@ -143,7 +148,67 @@ uint64_t *divert_xuid_to_client_num_stub(int /*unused*/,
   return &value;
 }
 
+// Makes a server's chat name safe to send and to show. Both sides use it, as a
+// player's game can't rely on what a server sends
+std::string clean_say_name(const std::string_view value) {
+  constexpr std::string_view COLOR_RESET = "^7";
+
+  std::string name;
+  for (const char c : value) {
+    if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7F && c != '"' &&
+        c != '\\' && c != '%') {
+      name += c;
+    }
+  }
+
+  // Leaves room for the color reset, and doesn't cut a UTF-8 character in half
+  constexpr size_t MAX_LENGTH = MAX_SAY_NAME_LENGTH - COLOR_RESET.size();
+  if (name.size() > MAX_LENGTH) {
+    size_t length = MAX_LENGTH;
+    while (length > 0 &&
+           (static_cast<unsigned char>(name[length]) & 0xC0) == 0x80) {
+      --length;
+    }
+    name.resize(length);
+  }
+  while (name.ends_with('^') || name.ends_with(' ')) {
+    name.pop_back();
+  }
+
+  // Keeps the name's color out of the message behind it
+  if (name.contains('^') && !name.ends_with(COLOR_RESET)) {
+    name += COLOR_RESET;
+  }
+
+  return name.empty() ? DEFAULT_SAY_NAME : name;
+}
+
+std::string get_say_name() {
+  const char *value = sv_sayname ? sv_sayname.get_cstring() : nullptr;
+  return clean_say_name(value ? value : "");
+}
+
+// Players' games look the name up in their own sv_sayname. Commands arrive in
+// order, so sending it ahead of the message covers new players, map changes and
+// a changed name
+void send_say_name(const game::ClientNum_t client_num) {
+  static bool customized = false;
+
+  const std::string name = get_say_name();
+  customized = customized || name != DEFAULT_SAY_NAME;
+  if (!customized) {
+    return;
+  }
+
+  game::sv::SV_GameSendServerCommand(
+      client_num, game::net::svscmd_type::CAN_IGNORE,
+      utils::string::va("%c sv_sayname \"%s\"",
+                        game::sv::ReliableCommand::RESERVED_UNUSED_UNDERSCORE,
+                        name.data()));
+}
+
 void send_chat_message(game::ClientNum_t client_num, const std::string &text) {
+  send_say_name(client_num);
   game::sv::SV_GameSendServerCommand(
       client_num, game::net::svscmd_type::CAN_IGNORE,
       utils::string::va("v \"%Iu %d %d %s\"", -1, 0, 0, text.data()));
@@ -177,16 +242,11 @@ void cl_handle_chat(char *dest, size_t dest_size, const char *src) {
   game::I_strcpy(dest, dest_size, src);
   printf("%s\n", dest);
 }
-
-inline const char *sv_sayname_val() {
-  return sv_sayname ? sv_sayname.get_cstring() : nullptr;
-}
 } // namespace
 
 const char *get_client_name(const uint64_t xuid) {
   if (xuid == 0 || xuid == 0xFFFFFFFF || xuid == 0xFFFFFFFFFFFFFFFF) {
-    const char *val = sv_sayname_val();
-    return val != nullptr && val[0] != NULL ? val : "Server";
+    return utils::string::va("%s", get_say_name().data());
   }
 
   if (xuid > 0 && xuid < 19 && !game::is_server()) {
@@ -230,9 +290,7 @@ public:
 
             send_chat_message(game::INVALID_CLIENT_INDEX, text);
 
-            const char *val = sv_sayname_val();
-            const char *say_prefix = val ?: "Server";
-            printf("%s: %s\n", say_prefix, text.data());
+            printf("%s: %s\n", get_say_name().data(), text.data());
           });
 
       // Overwrite tell command
@@ -272,7 +330,7 @@ public:
       scheduler::once(
           [] {
             sv_sayname = game::register_dvar_string(
-                "sv_sayname", "Server", game::dvarFlags_e::SERVERINFO,
+                "sv_sayname", DEFAULT_SAY_NAME, game::dvarFlags_e::SERVERINFO,
                 "Custom name for server chat messages");
           },
           scheduler::pipeline::main);
