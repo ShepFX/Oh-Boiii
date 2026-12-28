@@ -25,6 +25,7 @@ constexpr std::chrono::minutes PLAYER_COUNT_LIFETIME{5};
 constexpr std::chrono::milliseconds LAN_WAIT{1500};
 constexpr std::string_view SETTINGS_KEY = "server_browser";
 constexpr std::string_view TAB_KEY = "server_browser_tab";
+constexpr std::string_view DEAD_OPS_ARCADE_MAP = "cp_doa_bo3";
 
 enum class source : uint8_t {
   internet,
@@ -193,6 +194,15 @@ std::string find_picture_id(const utils::info_string &info,
   return {};
 }
 
+game_kind find_kind(const game::eModes mode, const std::string &map) {
+  // Dead Ops Arcade is made with campaign's files, but it's a zombies game
+  if (mode == game::eModes::ZOMBIES || map == DEAD_OPS_ARCADE_MAP) {
+    return game_kind::zombies;
+  }
+  return mode == game::eModes::CAMPAIGN ? game_kind::campaign
+                                        : game_kind::multiplayer;
+}
+
 // Nothing if we couldn't join the server anyway
 std::optional<server> read_server(const std::string &address,
                                   const utils::info_string &info,
@@ -219,11 +229,9 @@ std::optional<server> read_server(const std::string &address,
     return {};
   }
 
-  const auto mode =
-      static_cast<game::eModes>(atoi(info.get("playmode").c_str()));
-  result.kind = mode == game::eModes::ZOMBIES    ? game_kind::zombies
-                : mode == game::eModes::CAMPAIGN ? game_kind::campaign
-                                                 : game_kind::multiplayer;
+  result.kind = find_kind(
+      static_cast<game::eModes>(atoi(info.get("playmode").c_str())),
+      result.map);
   result.bots = to_count(info.get("bots"));
   result.players = std::max(to_count(info.get("clients")) - result.bots, 0);
   result.max_players = to_count(info.get("sv_maxclients"));
