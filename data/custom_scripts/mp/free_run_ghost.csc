@@ -8,7 +8,7 @@
 
 #using_animtree("all_player");
 
-#define GHOST_CENTER	(0, 0, 40)
+#define GHOST_CENTER	VectorScale((0, 0, 1), 40)
 #define GHOST_NEAR		70			// Hidden this close to the camera, or it would block the view
 
 #namespace free_run_ghost;
@@ -92,7 +92,9 @@ function spawn_ghost(localClientNum, origin)
 
 	mode = CurrentSessionMode();
 	character = player GetCharacterBodyType();
-	body = GetCharacterBodyModel(character, 0, mode);
+	body = GetCharacterBodyModel(character, GetEquippedBodyIndexForHero(localClientNum, mode, character), mode);
+	if (!isdefined(body))
+		body = GetCharacterBodyModel(character, 0, mode);
 	if (!isdefined(body))
 		return undefined;
 
@@ -100,10 +102,14 @@ function spawn_ghost(localClientNum, origin)
 	if (!isdefined(ghost))
 		return undefined;
 
+	ghost SetHighDetail(1);
 	ghost SetModel(body);
-	helmet = GetCharacterHelmetModel(character, 0, mode);
+	helmet = GetCharacterHelmetModel(character, GetEquippedHelmetIndexForHero(localClientNum, mode, character), mode);
 	if (isdefined(helmet))
 		ghost Attach(helmet, "");
+	head = GetCharacterHeadModel(GetEquippedHeadIndexForHero(localClientNum, mode), mode);
+	if (isdefined(head))
+		ghost Attach(head, "");
 	ghost NotSolid();
 	ghost UseAnimTree(#animtree);
 	ghost.is_see_through = false;
