@@ -16,8 +16,11 @@ its custom map and mod download by themselves.
 - **Free Run leaderboards** for everyone who plays Oh-Boiii. They show your
   player name and times, and you can turn that off, see [Free Run](#free-run)
 - **Workshop downloads** from inside the client
-- **Campaign on dedicated servers**, one mission after the other. This is new and
-  only partly tested, see [Campaign servers](#campaign-server-setup)
+- **Co-op campaign on dedicated servers** for up to 4 players, one mission after
+  the other. This is new and only partly tested, see
+  [Campaign servers](#campaign-server-setup)
+- **Dead Ops Arcade on dedicated servers** for up to 4 players. This is new too,
+  see [Dead Ops Arcade servers](#dead-ops-arcade-server-setup)
 - **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
   support
 - **GSC scripting** with extra functions, see
@@ -27,8 +30,8 @@ its custom map and mod download by themselves.
 **[Get help or report a bug](https://github.com/ShepFX/Oh-Boiii/issues)**
 
 This page describes version 3.5.0. If the download page doesn't have 3.5.0 yet,
-older versions there don't have everything listed here, such as campaign on
-dedicated servers.
+older versions there don't have everything listed here, such as co-op
+campaign and Dead Ops Arcade on dedicated servers.
 
 ## Contents
 
@@ -392,8 +395,8 @@ set sv_maprotation "gametype doa map cp_doa_bo3"
 set com_maxclients "4"
 ```
 
-The server browser lists it under Zombies for players on a version newer than
-3.5.0, and under Campaign for players on 3.5.0.
+The server browser lists it under Zombies. Players on versions before 3.5.0 find
+it under Campaign.
 
 ## Command line arguments
 
