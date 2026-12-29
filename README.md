@@ -16,8 +16,8 @@ its custom map and mod download by themselves.
 - **Free Run leaderboards** for everyone who plays Oh-Boiii. They show your
   player name and times, and you can turn that off, see [Free Run](#free-run)
 - **Workshop downloads** from inside the client
-- **Campaign on dedicated servers**, new and tested on one mission so far, see
-  [Campaign servers](#campaign-server-setup)
+- **Campaign on dedicated servers**, one mission after the other. This is new and
+  only partly tested, see [Campaign servers](#campaign-server-setup)
 - **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
   support
 - **GSC scripting** with extra functions, see
@@ -269,10 +269,13 @@ zone/zm_zod_patch.ff
 
 ## Campaign Server Setup
 
-A dedicated server can host campaign missions from version 3.5.0. This is new:
-it has been played by one player on the first mission, `cp_mi_eth_prologue`, as
-far as the scene with the security cameras and a bit beyond. The end of that
-mission, other missions and co-op with several players haven't been tested yet.
+A dedicated server can host the campaign from version 3.5.0. When a mission ends,
+the server goes on to the next one, and after the last it starts over.
+
+This is new. One player has played parts of the first mission and gone on to the
+second. The changes between all the missions have only been tested with bots, by
+skipping to each mission's end. No mission has been played from start to finish,
+and co-op with several players hasn't been tested yet.
 
 ### Required Files
 
@@ -301,6 +304,32 @@ zone/en_cp_mi_eth_prologue.ff
 zone/en_cp_mi_eth_prologue_patch.ff
 ```
 
+Copy the same four files for every mission. If the next mission's files are
+missing, the server goes back to `sv_maprotation`. In the order they're played:
+
+1. `cp_mi_eth_prologue`
+2. `cp_mi_zurich_newworld`
+3. `cp_mi_sing_blackstation`
+4. `cp_mi_sing_biodomes`, `cp_mi_sing_biodomes2`
+5. `cp_mi_sing_sgen`
+6. `cp_mi_sing_vengeance`
+7. `cp_mi_cairo_ramses`, `cp_mi_cairo_ramses2`
+8. `cp_mi_cairo_infection`, `cp_mi_cairo_infection2`, `cp_mi_cairo_infection3`
+9. `cp_mi_cairo_aquifer`
+10. `cp_mi_cairo_lotus`, `cp_mi_cairo_lotus2`, `cp_mi_cairo_lotus3`
+11. `cp_mi_zurich_coalescence`
+
+Three missions share files between their parts, so copy these too:
+
+```
+zone/cp_mrg_sing_biodomes.ff
+zone/cp_mrg_cairo_ramses.ff
+zone/cp_mrg_cairo_lotus.ff
+zone/en_cp_mrg_sing_biodomes.ff
+zone/en_cp_mrg_cairo_ramses.ff
+zone/en_cp_mrg_cairo_lotus.ff
+```
+
 You don't need the sound files. Start the server with `-nosnd`, and players
 still hear the voices, because their own game has them.
 
@@ -314,6 +343,20 @@ set sv_skip_lobby "1"
 set sv_maprotation "gametype coop map cp_mi_eth_prologue"
 set com_maxclients "4"
 ```
+
+`sv_maprotation` only needs the mission to start with. The game picks the next
+one itself.
+
+The server skips the safehouses between missions. To visit them, copy the files
+of `cp_sh_singapore`, `cp_sh_cairo` and `cp_sh_mobile` too, and set
+`sv_skip_safehouses` to `0`. This hasn't been tested.
+
+At the end of a mission, the server waits up to 1 minute for players to close the
+report, and up to 2 minutes for players who are still loading.
+
+Only the player in the first slot can skip cutscenes, as the host does in the
+original game. Press a button to see the prompt, then hold left mouse, or the
+jump button on a gamepad. Some cutscenes can't be skipped.
 
 ## Dead Ops Arcade Server Setup
 
