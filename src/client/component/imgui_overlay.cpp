@@ -6,6 +6,7 @@
 #include "downloads_ui.hpp"
 #include "fsr/fsr.hpp"
 #include "gpu.hpp"
+#include "low_latency/low_latency.hpp"
 #include "workshop/workshop.hpp"
 
 #include <utils/hook.hpp>
@@ -393,7 +394,11 @@ HRESULT __stdcall present_stub(IDXGISwapChain *swap_chain, UINT sync_interval,
                                UINT flags) {
   draw_overlay(swap_chain);
   fsr::end_frame(swap_chain);
-  return present_hook.invoke<HRESULT>(swap_chain, sync_interval, flags);
+  low_latency::before_present(swap_chain, sync_interval, flags);
+  const HRESULT result =
+      present_hook.invoke<HRESULT>(swap_chain, sync_interval, flags);
+  low_latency::after_present(flags);
+  return result;
 }
 
 void setup_present_hook() {

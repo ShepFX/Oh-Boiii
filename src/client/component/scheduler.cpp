@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 
+#include "low_latency/low_latency.hpp"
 #include "scheduler.hpp"
 #include <loader/component_loader.hpp>
 
@@ -121,6 +122,7 @@ void server_frame_stub() {
 }
 
 void main_frame_stub() {
+  low_latency::before_input();
   main_frame_hook.invoke<void>();
   execute(pipeline::main);
 }

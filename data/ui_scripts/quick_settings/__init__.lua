@@ -182,6 +182,15 @@ DataSources.BoiiiQuickSettingsVideo = DataSourceHelpers.ListSetup("BoiiiQuickSet
   )
 
   table.insert(optionsTable, toggle(controller, "r_vsync", "VSync", "Sync framerate to monitor refresh rate."))
+  table.insert(
+    optionsTable,
+    toggle(
+      controller,
+      "boiii_lowLatency",
+      "Low Input Lag",
+      "Reads your mouse and controller as late as possible before each frame, so aiming feels quicker. Helps most when your graphics card is at its limit or VSync is on. Can cost a little FPS."
+    )
+  )
   for _, item in ipairs(BoiiiFpsSettings.CreateDvarSettings(controller, "QuickSettings_")) do
     table.insert(optionsTable, item)
   end

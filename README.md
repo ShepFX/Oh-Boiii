@@ -124,7 +124,12 @@ A lower percentage gives more FPS and a softer picture. The level sets **Render
 Resolution** for you, and menus and the HUD stay at full resolution. If edges
 shimmer or look harsh, lower **FSR Sharpness**.
 
-You can raise the FPS limit in the same settings, but movement can feel off
+**Low Input Lag** is in the Oh-Boiii settings, under **Video**. It reads your
+mouse and controller as late as possible before each frame, so aiming feels
+quicker. It helps most when your graphics card is at its limit or VSync is on.
+It's off by default and can cost a little FPS.
+
+You can raise the FPS limit in the graphics settings, but movement can feel off
 above 250 FPS.
 
 ## Free Run
