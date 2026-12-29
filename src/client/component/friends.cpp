@@ -5,6 +5,7 @@
 #include <loader/component_loader.hpp>
 
 #include "command.hpp"
+#include "downloads_ui.hpp"
 #include "name.hpp"
 #include "nat.hpp"
 #include "network.hpp"
@@ -13,6 +14,7 @@
 #include "toast.hpp"
 #include <game/utils.hpp>
 
+#include <server_browser/server_view.hpp>
 #include <utils/concurrency.hpp>
 #include <utils/io.hpp>
 #include <utils/string.hpp>
@@ -183,6 +185,7 @@ bool load_friends() {
       entry.state = existing->state;
       entry.server_address = existing->server_address;
       entry.join_token = existing->join_token;
+      entry.proven = existing->proven;
     }
     state.list = std::move(loaded);
   });
@@ -558,18 +561,17 @@ bool connect_to_friend(game::XUID steam_id) {
     return false;
   }
 
-  if (has_invited_us(steam_id) && !is_friend(steam_id))
-    add_friend(steam_id, get_known_name(steam_id));
-
   // Check if friend is in our list and has a server address
   std::string addr_str;
   std::string join_token;
+  bool proven{};
   auto state = status::offline;
   friends_data.access([&](const friend_state &friends) {
     for (const friend_entry &e : friends.list) {
       if (e.steam_id == steam_id) {
         addr_str = e.server_address;
         join_token = e.join_token;
+        proven = e.proven;
         state = e.state;
         break;
       }
@@ -590,24 +592,53 @@ bool connect_to_friend(game::XUID steam_id) {
     return false;
   }
 
-  if (!join_token.empty()) {
+  if (join_token.empty())
+    return false;
+
+  join_if_trusted(steam_id, addr_str, proven, [=] {
+    // Accepting an invite adds the inviter, so they can join us too
+    if (has_invited_us(steam_id) && !is_friend(steam_id))
+      add_friend(steam_id, get_known_name(steam_id));
     nat::begin_join(join_token, addr_str, steam_id);
-    return true;
+  });
+  return true;
+}
+
+void join_if_trusted(const game::XUID steam_id, const std::string &address,
+                     const bool proven, std::function<void()> join) {
+  // Joining can start over, such as after getting a map, so ask only once for
+  // the same player at the same address
+  static std::unordered_map<game::XUID, std::string> accepted;
+  const auto known = accepted.find(steam_id);
+  if (proven || (known != accepted.end() && known->second == address)) {
+    join();
+    return;
   }
 
-  // Fallback: raw connect
-  const game::net::netadr_t fallback_addr =
-      network::address_from_string(addr_str);
-  if (network::is_connectable_address(fallback_addr)) {
-    const char *sanitized = utils::string::va(
-        "%i.%i.%i.%i:%hu", fallback_addr.ipv4.a, fallback_addr.ipv4.b,
-        fallback_addr.ipv4.c, fallback_addr.ipv4.d, fallback_addr.port);
-    game::cbuf::Cbuf_AddText(game::LOCAL_CLIENT_0,
-                             utils::string::va("connect %s\n", sanitized));
-    return true;
-  }
-
-  return false;
+  // Whoever sent an invite chose the name in it
+  std::string name = server_browser::strip_colors(
+      server_browser::clean_text(get_known_name(steam_id), 32));
+  std::erase(name, '"');
+  const std::string player = name.empty() || name == "Unknown"
+                                 ? "this player"
+                                 : std::format("\"{}\"", name);
+  downloads_ui::show_confirmation(
+      "Is this really your friend?",
+      std::format("We can't check that {} is who they say they are. They may "
+                  "have an older Oh-Boiii or another client, or someone could "
+                  "be using their ID.\n\nIf you join, they can see your IP "
+                  "address. Ask your friend first if you're not sure. Join "
+                  "anyway?",
+                  player),
+      [steam_id, address, join = std::move(join)] {
+        scheduler::once(
+            [steam_id, address, join] {
+              accepted.insert_or_assign(steam_id, address);
+              join();
+            },
+            scheduler::pipeline::main);
+      },
+      {}, true);
 }
 
 void notify_presence_changed() { queue_social_update(); }
@@ -657,11 +688,14 @@ void refresh_presence() {
             found == available.end() ? std::string{} : found->second.endpoint;
         const auto next_token =
             found == available.end() ? std::string{} : found->second.token;
+        const bool next_proven =
+            found != available.end() && found->second.proven;
         if (entry.state != next_state || entry.server_address != next_address ||
-            entry.join_token != next_token) {
+            entry.join_token != next_token || entry.proven != next_proven) {
           entry.state = next_state;
           entry.server_address = next_address;
           entry.join_token = next_token;
+          entry.proven = next_proven;
           changed = true;
         }
       }
@@ -679,6 +713,7 @@ void reset_master_presence() {
       entry.state = status::offline;
       entry.server_address.clear();
       entry.join_token.clear();
+      entry.proven = false;
     }
   });
 }
@@ -692,6 +727,7 @@ void clear_master_presence(const game::XUID steam_id) {
     found->state = status::offline;
     found->server_address.clear();
     found->join_token.clear();
+    found->proven = false;
   });
 }
 
@@ -704,11 +740,12 @@ void set_closed_presence(const game::XUID steam_id) {
     found->state = status::online;
     found->server_address.clear();
     found->join_token.clear();
+    found->proven = false;
   });
 }
 
 void set_master_presence(const game::XUID steam_id, const std::string &address,
-                         const std::string &join_token) {
+                         const std::string &join_token, const bool proven) {
   const auto parsed = network::address_from_string(address);
   if (!steam_id || !network::is_connectable_address(parsed)) {
     return;
@@ -722,6 +759,7 @@ void set_master_presence(const game::XUID steam_id, const std::string &address,
     found->state = status::in_game;
     found->server_address = network::address_to_string(parsed);
     found->join_token = join_token;
+    found->proven = proven;
   });
 }
 

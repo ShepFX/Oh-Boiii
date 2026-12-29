@@ -40,13 +40,22 @@ std::string message(const uint64_t player_id, const uint64_t host_id,
   return std::format("Oh-Boiii: let me join your open party\n{}\n{}\n{}",
                      player_id, host_id, nonce);
 }
+
+proof sign(const utils::cryptography::ecc::key &key, const std::string &text) {
+  return {to_hex(key.get_public_key()),
+          to_hex(utils::cryptography::ecc::sign_message(key, text))};
+}
 } // namespace
 
 proof create(const utils::cryptography::ecc::key &key, const uint64_t host_id,
              const std::string &nonce) {
-  return {to_hex(key.get_public_key()),
-          to_hex(utils::cryptography::ecc::sign_message(
-              key, message(key.get_hash(), host_id, nonce)))};
+  return sign(key, message(key.get_hash(), host_id, nonce));
+}
+
+proof create_for_list(const utils::cryptography::ecc::key &key,
+                      const std::string &challenge) {
+  return sign(key, std::format("Oh-Boiii: this player ID is mine\n{}\n{}",
+                               key.get_hash(), challenge));
 }
 
 bool verify(const proof &proof, const uint64_t player_id,

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"strconv"
@@ -48,7 +49,9 @@ type presence struct {
 	// nonce is what friends sign to ask for the token of an open party. It is
 	// empty while the party is closed.
 	nonce string
-	seen  time.Time
+	// proven means the player showed that the ID is theirs from this endpoint.
+	proven bool
+	seen   time.Time
 }
 
 // ask is a player waiting to hear whether a host lets them join.
@@ -57,6 +60,7 @@ type ask struct {
 	host    netip.AddrPort
 	hostID  uint64
 	request string
+	version string
 	seen    time.Time
 }
 
@@ -128,6 +132,8 @@ func (s *service) handle(from netip.AddrPort, packet []byte, now time.Time) {
 		s.joinLobby(from, payload, now)
 	case "friendpublish":
 		s.publishPlayer(from, payload, now)
+	case "friendproof":
+		s.provePlayer(from, payload, now)
 	case "friendlookup":
 		s.lookUpPlayer(from, payload, now)
 	case "friendask":
@@ -287,6 +293,18 @@ func parseID(text string) (uint64, bool) {
 	return id, err == nil && id != 0
 }
 
+// Replies about players carry version 2 when the player proved their ID. Only
+// builds that know about it ask for that, with a last field.
+const (
+	proofField      = "proof"
+	unprovenVersion = "1"
+	provenVersion   = "2"
+)
+
+func knowsProof(fields []string, index int) bool {
+	return len(fields) > index && fields[index] == proofField
+}
+
 // publishPlayer keeps a player online. Version 1, from older builds, carries the
 // party's token instead of a nonce. That token isn't kept, so those players
 // show as online with a closed party.
@@ -303,10 +321,53 @@ func (s *service) publishPlayer(from netip.AddrPort, payload string, now time.Ti
 		return
 	}
 	existing, known := s.players[id]
-	if !ok || ownedByOther(existing.endpoint, from) || (!known && len(s.players) >= maxPlayers) {
+	if !ok || (!known && len(s.players) >= maxPlayers) {
 		return
 	}
-	s.players[id] = presence{endpoint: from, nonce: nonce, seen: now}
+	proven := existing.proven && existing.endpoint == from
+	if !proven && knowsProof(fields, 3) && s.mayProve(existing, from) {
+		s.reply(from, "friendProve", "1", fields[1], s.challenge(from, now.Unix()/int64(challengeWindow.Seconds())))
+	}
+	if ownedByOther(existing.endpoint, from) || (existing.proven && !proven) {
+		return
+	}
+	s.players[id] = presence{endpoint: from, nonce: nonce, proven: proven, seen: now}
+}
+
+// mayProve says whether a proof would change anything. An ID nobody proved is
+// free to its real owner, wherever they are.
+func (s *service) mayProve(existing presence, from netip.AddrPort) bool {
+	return !existing.proven || !ownedByOther(existing.endpoint, from)
+}
+
+func identityMessage(id uint64, challenge string) string {
+	return fmt.Sprintf("Oh-Boiii: this player ID is mine\n%d\n%s", id, challenge)
+}
+
+// provePlayer reads "1 <id> <challenge> <key> <signature>". The challenge is
+// tied to the sender's address, so a proof is of no use to anyone else.
+func (s *service) provePlayer(from netip.AddrPort, payload string, now time.Time) {
+	fields := strings.Fields(payload)
+	if len(fields) != 5 || fields[0] != "1" || !validProof(fields[3]) || !validProof(fields[4]) {
+		return
+	}
+	id, ok := parseID(fields[1])
+	publicKey, _ := hex.DecodeString(fields[3])
+	signature, _ := hex.DecodeString(fields[4])
+	if !ok || playerID(publicKey) != id || !s.knowsAddress(from, fields[2], now) {
+		return
+	}
+	existing, known := s.players[id]
+	if (existing.proven && existing.endpoint == from) || !s.mayProve(existing, from) ||
+		(!known && len(s.players) >= maxPlayers) || !s.proving.allow(from.Addr(), now) ||
+		!verifySignature(publicKey, signature, identityMessage(id, fields[2])) {
+		return
+	}
+	// The nonce of another endpoint isn't theirs. Their next message has it.
+	if existing.endpoint != from {
+		existing.nonce = ""
+	}
+	s.players[id] = presence{endpoint: from, nonce: existing.nonce, proven: true, seen: now}
 }
 
 func (s *service) online(id uint64, now time.Time) (presence, bool) {
@@ -325,21 +386,29 @@ func (s *service) lookUpPlayer(from netip.AddrPort, payload string, now time.Tim
 	}
 	request, idText := fields[1], strconv.FormatUint(id, 10)
 	player, online := s.online(id, now)
+	// Builds that know about proof warn before joining a player without it.
+	// Older ones would join without a word, so to them the party is closed.
+	warns := knowsProof(fields, 3)
+	version := unprovenVersion
+	if player.proven && warns {
+		version = provenVersion
+	}
 	switch {
 	case !online:
-		s.reply(from, "friendOffline", "1", request, idText)
-	case player.nonce == "":
-		s.reply(from, "friendOnline", "1", request, idText)
+		s.reply(from, "friendOffline", unprovenVersion, request, idText)
+	case player.nonce == "" || (!player.proven && !warns):
+		s.reply(from, "friendOnline", version, request, idText)
 	default:
-		s.reply(from, "friendOpen", "1", request, idText, player.nonce)
+		s.reply(from, "friendOpen", version, request, idText, player.nonce)
 	}
 }
 
 // askHost passes on a player's wish to join an open party. The host gets their
-// ID and a signature that proves it, but not their address.
+// ID and a signature that proves it, but not their address. Version 2 is only
+// for a host who proved their own ID.
 func (s *service) askHost(from netip.AddrPort, payload string, now time.Time) {
 	fields := strings.Fields(payload)
-	if len(fields) != 6 || fields[0] != "1" || !validToken(fields[1]) || !s.asking.allow(from.Addr(), now) {
+	if len(fields) != 6 || (fields[0] != unprovenVersion && fields[0] != provenVersion) || !validToken(fields[1]) || !s.asking.allow(from.Addr(), now) {
 		return
 	}
 	hostID, hostOK := parseID(fields[2])
@@ -349,11 +418,11 @@ func (s *service) askHost(from netip.AddrPort, payload string, now time.Time) {
 		return
 	}
 	host, online := s.online(hostID, now)
-	if !online || host.nonce == "" {
+	if !online || host.nonce == "" || (fields[0] == provenVersion && !host.proven) {
 		return
 	}
 	id := rand.Text()
-	s.asks[id] = ask{from: from, host: host.endpoint, hostID: hostID, request: fields[1], seen: now}
+	s.asks[id] = ask{from: from, host: host.endpoint, hostID: hostID, request: fields[1], version: fields[0], seen: now}
 	s.reply(host.endpoint, "partyAsk", "1", id, strconv.FormatUint(asker, 10), key, signature)
 }
 
@@ -382,10 +451,10 @@ func (s *service) answerAsk(from netip.AddrPort, payload string, now time.Time) 
 	}
 	hostID := strconv.FormatUint(waiting.hostID, 10)
 	if token == "-" {
-		s.reply(waiting.from, "friendOnline", "1", waiting.request, hostID)
+		s.reply(waiting.from, "friendOnline", waiting.version, waiting.request, hostID)
 		return
 	}
-	s.reply(waiting.from, "friendPresence", "1", waiting.request, hostID, token, from.String())
+	s.reply(waiting.from, "friendPresence", waiting.version, waiting.request, hostID, token, from.String())
 }
 
 func cleanName(name string) string {

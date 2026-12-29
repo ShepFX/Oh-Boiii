@@ -167,8 +167,8 @@ privRegisterAck <endpoint>
 
 ```
 friendPublish 1 <friend code> -
-friendPublish 2 <friend code> <nonce>
-friendPublish 2 <friend code> -
+friendPublish 2 <friend code> <nonce> proof
+friendPublish 2 <friend code> - proof
 ```
 
 - **Sent**: every 5 seconds. Version 1 goes to shared masters and version 2 to
@@ -177,15 +177,45 @@ friendPublish 2 <friend code> -
   token.
 - **Effect**: tells the master this friend code is online at the sender's
   endpoint, and whether its party is open.
+- **Private master handling**: with `proof` at the end, and unless this endpoint
+  has proven the friend code, replies `friendProve`. Older builds don't send
+  `proof`. A friend code that is proven can't be taken over from another
+  endpoint without a new proof, and not at all from another address. One that
+  isn't can be taken over by a player who proves it.
 - **Shared master handling**: with a token, the token must be a live session
   owned by the same endpoint. A friend code already published from a different
   endpoint in the last 15 seconds can't be taken over, unless the new packet has
   a token and the existing one doesn't.
 
+### `friendProve` (private master to client) and `friendProof` (client to private master)
+
+```
+friendProve 1 <friend code> <challenge>
+friendProof 1 <friend code> <challenge> <public key> <signature>
+```
+
+- **Effect**: shows the master that the friend code belongs to the sender.
+- `<challenge>` is a token tied to the client's public endpoint, good for at
+  least 30 seconds.
+- `<signature>` is made with the private key over this text, hex. The lines are
+  separated by a single line feed, with none at the end:
+
+  ```
+  Oh-Boiii: this player ID is mine
+  <friend code>
+  <challenge>
+  ```
+
+- **Client handling**: only answers a private master, and only for its own friend
+  code.
+- **Master handling**: the friend code must equal the hash of the public key. It
+  stays proven until the player has been gone for 20 seconds.
+
 ### `friendLookup` (client to master)
 
 ```
 friendLookup 1 <request id> <friend code>
+friendLookup 1 <request id> <friend code> proof
 ```
 
 - **Sent**: when the friends list refreshes, once per friend. All lookups of one
@@ -193,6 +223,14 @@ friendLookup 1 <request id> <friend code>
 - **Master handling**: a shared master replies with exactly one of
   `friendPresence`, `friendOnline` or `friendOffline`. A private one replies
   with `friendOpen`, `friendOnline` or `friendOffline`.
+- **Proven friends**: the client sends `proof` to private masters. Their
+  `friendOpen`, `friendOnline` and `friendPresence` then start with version 2
+  instead of 1 if the friend code is proven. Without `proof`, a private master
+  says that the party of a friend who isn't proven is closed.
+- **Client handling**: asks the player before joining a friend who isn't proven,
+  as joining shows them the player's address. Version 2 from a shared master is
+  ignored. If a private master says a friend is proven, a party that isn't is
+  ignored too.
 
 ### `friendOpen` (private master to client)
 
@@ -205,7 +243,7 @@ friendOpen 1 <request id> <friend code> <nonce>
 ### `friendAsk` (client to private master) and `partyAsk` (private master to host)
 
 ```
-friendAsk 1 <request id> <host friend code> <own friend code> <public key> <signature>
+friendAsk <version> <request id> <host friend code> <own friend code> <public key> <signature>
 partyAsk 1 <ask id> <friend code> <public key> <signature>
 ```
 
@@ -220,6 +258,8 @@ partyAsk 1 <ask id> <friend code> <public key> <signature>
   <nonce>
   ```
 
+- `<version>` is the one from `friendOpen`. The master only passes on version 2
+  if the host is still proven, and answers with the same version.
 - **Master handling**: passes the ask to the host if its party is open. The host
   isn't told the sender's address.
 - **Host handling**: the friend code must be on the host's friends list and

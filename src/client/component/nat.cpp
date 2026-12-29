@@ -37,6 +37,11 @@ constexpr std::string_view PRIVATE_TOKEN_PREFIX = "ob-";
 // Sent instead of a token to a friend who wants to follow us into someone
 // else's match. Only that host can let them in
 constexpr std::string_view HOST_ID_PREFIX = "id-";
+// Tells a private list that we can prove our ID, and that we warn before
+// joining a player who didn't prove theirs
+constexpr std::string_view KNOWS_PROOF = "proof";
+// The version of a private list's replies about a player who proved their ID
+constexpr std::string_view PROVEN_VERSION = "2";
 
 bool open_to_friends{};
 bool registration_confirmed{};
@@ -96,10 +101,7 @@ utils::hook::detour dw_get_connection_status_hook;
 utils::hook::detour send_join_response_hook;
 
 struct lookup_state {
-  std::unordered_set<uint64_t> pending;
-  std::unordered_set<uint64_t> online;
-  std::unordered_map<uint64_t, std::vector<game::net::netadr_t>> answered;
-  std::vector<friend_presence> results;
+  friend_lookup::lookup lookup;
   lookup_callback done;
 };
 
@@ -115,11 +117,7 @@ void finish_lookup(const std::string &request) {
     const lookupMap_t::iterator found = lookup_requests.find(request);
     if (found == lookup_requests.end())
       return;
-    results = std::move(found->second.results);
-    for (const uint64_t steam_id : found->second.pending) {
-      if (found->second.online.contains(steam_id))
-        results.push_back({steam_id, {}, {}});
-    }
+    results = found->second.lookup.get_results();
     done = std::move(found->second.done);
     lookup_requests.erase(found);
   }
@@ -224,8 +222,9 @@ void send_friend_publish() {
   const std::string shared_payload = std::format("1 {} -", friend_code);
   for (const game::net::netadr_t &master : server_list::get_shared_masters())
     network::send(master, "friendPublish", shared_payload);
-  const std::string payload = std::format(
-      "2 {} {}", friend_code, party_nonce.empty() ? "-" : party_nonce);
+  const std::string payload =
+      std::format("2 {} {} {}", friend_code,
+                  party_nonce.empty() ? "-" : party_nonce, KNOWS_PROOF);
   for (const game::net::netadr_t &master : server_list::get_private_masters())
     network::send(master, "friendPublish", payload);
 }
@@ -820,7 +819,9 @@ void join_host(const game::XUID host_id) {
       return;
     }
     const friend_presence &host = found.front();
-    begin_join(host.token, host.endpoint, host.steam_id);
+    friends::join_if_trusted(host.steam_id, host.endpoint, host.proven, [host] {
+      begin_join(host.token, host.endpoint, host.steam_id);
+    });
   });
 }
 
@@ -940,35 +941,66 @@ void receive_punch_ack(const game::net::netadr_t &sender,
     complete_join(sender);
 }
 
+bool is_private_master(const game::net::netadr_t &sender) {
+  return std::ranges::any_of(server_list::get_private_masters(),
+                             [&sender](const game::net::netadr_t &master) {
+                               return sender.addr == master.addr &&
+                                      sender.port == master.port;
+                             });
+}
+
+friend_lookup::lookup::server_id server_id(const game::net::netadr_t &master) {
+  return static_cast<uint64_t>(master.addr) << 16 | master.port;
+}
+
+// Nothing if the reply isn't one we understand. The shared lists don't check
+// IDs, so they can't say that one is proven
+std::optional<bool> read_proven(const game::net::netadr_t &sender,
+                                const std::string &version) {
+  if (version == "1")
+    return false;
+  if (version == PROVEN_VERSION && is_private_master(sender))
+    return true;
+  return std::nullopt;
+}
+
+template <typename F>
+void update_lookup(const std::string &request, const F &update) {
+  bool complete{};
+  {
+    std::scoped_lock lock(lookup_mutex);
+    const lookupMap_t::iterator found = lookup_requests.find(request);
+    if (found == lookup_requests.end())
+      return;
+    update(found->second.lookup);
+    complete = found->second.lookup.is_complete();
+  }
+  if (complete) {
+    scheduler::once([request] { finish_lookup(request); },
+                    scheduler::pipeline::main);
+  }
+}
+
 void receive_friend_presence(const game::net::netadr_t &sender,
                              const network::data_view &data,
                              game::LocalClientNum_t) {
   if (!is_rendezvous(sender))
     return;
   const std::vector<std::string> parts = fields(payload_string(data));
-  if (parts.size() != 5 || parts[0] != "1" || !valid_token(parts[3]))
+  if (parts.size() != 5 || !valid_token(parts[3]))
     return;
-  const game::XUID steam_id = std::strtoull(parts[2].c_str(), nullptr, 10);
+  const std::optional<bool> proven = read_proven(sender, parts[0]);
+  if (!proven)
+    return;
   const game::net::netadr_t endpoint = network::address_from_string(parts[4]);
-  bool complete{};
-  {
-    std::scoped_lock lock(lookup_mutex);
-    const lookupMap_t::iterator request = lookup_requests.find(parts[1]);
-    if (request == lookup_requests.end() ||
-        !request->second.pending.erase(steam_id)) {
-      return;
-    }
-    request->second.results.push_back(
-        {steam_id, parts[3],
-         network::is_connectable_address(endpoint)
-             ? network::address_to_string(endpoint)
-             : std::string{}});
-    complete = request->second.pending.empty();
-  }
-  if (complete) {
-    scheduler::once([request = parts[1]] { finish_lookup(request); },
-                    scheduler::pipeline::main);
-  }
+  friend_presence found{std::strtoull(parts[2].c_str(), nullptr, 10), parts[3],
+                        network::is_connectable_address(endpoint)
+                            ? network::address_to_string(endpoint)
+                            : std::string{},
+                        *proven};
+  update_lookup(parts[1], [&](friend_lookup::lookup &lookup) {
+    lookup.add_presence(server_id(sender), std::move(found));
+  });
 }
 
 void receive_friend_status(const game::net::netadr_t &sender,
@@ -976,34 +1008,16 @@ void receive_friend_status(const game::net::netadr_t &sender,
   if (!is_rendezvous(sender))
     return;
   const std::vector<std::string> parts = fields(payload_string(data));
-  if (parts.size() != 3 || parts[0] != "1")
+  if (parts.size() != 3)
     return;
-  const game::XUID steam_id = std::strtoull(parts[2].c_str(), nullptr, 10);
-  bool complete{};
-  {
-    std::scoped_lock lock(lookup_mutex);
-    const lookupMap_t::iterator request = lookup_requests.find(parts[1]);
-    if (request == lookup_requests.end() ||
-        !request->second.pending.contains(steam_id)) {
-      return;
-    }
-    // Another list may still know that their party is open
-    if (online)
-      request->second.online.insert(steam_id);
-    if (!server_list::all_answered(server_list::get_master_servers(),
-                                   request->second.answered[steam_id],
-                                   sender)) {
-      return;
-    }
-    request->second.pending.erase(steam_id);
-    if (request->second.online.contains(steam_id))
-      request->second.results.push_back({steam_id, {}, {}});
-    complete = request->second.pending.empty();
-  }
-  if (complete) {
-    scheduler::once([request = parts[1]] { finish_lookup(request); },
-                    scheduler::pipeline::main);
-  }
+  const std::optional<bool> proven = read_proven(sender, parts[0]);
+  if (!proven)
+    return;
+  update_lookup(parts[1], [&](friend_lookup::lookup &lookup) {
+    lookup.add_status(server_id(sender),
+                      std::strtoull(parts[2].c_str(), nullptr, 10), online,
+                      *proven);
+  });
 }
 
 void receive_friend_offline(const game::net::netadr_t &sender,
@@ -1016,14 +1030,6 @@ void receive_friend_online(const game::net::netadr_t &sender,
                            const network::data_view &data,
                            game::LocalClientNum_t) {
   receive_friend_status(sender, data, true);
-}
-
-bool is_private_master(const game::net::netadr_t &sender) {
-  return std::ranges::any_of(server_list::get_private_masters(),
-                             [&sender](const game::net::netadr_t &master) {
-                               return sender.addr == master.addr &&
-                                      sender.port == master.port;
-                             });
 }
 
 // Friends lists refresh often, so a proof is kept for as long as it's good
@@ -1047,23 +1053,57 @@ void receive_friend_open(const game::net::netadr_t &sender,
   if (!is_private_master(sender))
     return;
   const std::vector<std::string> parts = fields(payload_string(data));
-  if (parts.size() != 4 || parts[0] != "1" || !valid_token(parts[3]))
+  if (parts.size() != 4 || !valid_token(parts[3]))
+    return;
+  const std::optional<bool> proven = read_proven(sender, parts[0]);
+  if (!proven)
     return;
   const game::XUID steam_id = std::strtoull(parts[2].c_str(), nullptr, 10);
-  {
-    std::scoped_lock lock(lookup_mutex);
-    const lookupMap_t::iterator request = lookup_requests.find(parts[1]);
-    if (request == lookup_requests.end() ||
-        !request->second.pending.contains(steam_id))
-      return;
-    request->second.online.insert(steam_id);
-  }
+  bool wanted{};
+  update_lookup(parts[1], [&](friend_lookup::lookup &lookup) {
+    wanted = lookup.is_waiting_for(steam_id);
+    lookup.set_open(steam_id, *proven);
+  });
+  if (!wanted)
+    return;
+  // Asking with the same version has the list check that it's still the player
+  // who proved the ID
   scheduler::once(
-      [sender, request = parts[1], steam_id, nonce = parts[3]] {
+      [sender, version = parts[0], request = parts[1], steam_id,
+       nonce = parts[3]] {
         const party_proof::proof &proof = get_own_proof(steam_id, nonce);
         network::send(sender, "friendAsk",
-                      std::format("1 {} {} {} {} {}", request, steam_id,
-                                  auth::get_client_key().get_hash(),
+                      std::format("{} {} {} {} {} {}", version, request,
+                                  steam_id, auth::get_client_key().get_hash(),
+                                  proof.public_key, proof.signature));
+      },
+      scheduler::pipeline::main);
+}
+
+// A private list wants to know that our ID is ours before friends hear of it
+void receive_friend_prove(const game::net::netadr_t &sender,
+                          const network::data_view &data,
+                          game::LocalClientNum_t) {
+  if (!is_private_master(sender))
+    return;
+  const std::vector<std::string> parts = fields(payload_string(data));
+  if (parts.size() != 3 || parts[0] != "1" || !valid_token(parts[2]))
+    return;
+  scheduler::once(
+      [sender, parts] {
+        const utils::cryptography::ecc::key &key = auth::get_client_key();
+        const std::string id = std::to_string(key.get_hash());
+        if (parts[1] != id)
+          return;
+        // It asks with each message until our answer arrives
+        static std::string signed_challenge;
+        static party_proof::proof proof;
+        if (signed_challenge != parts[2]) {
+          proof = party_proof::create_for_list(key, parts[2]);
+          signed_challenge = parts[2];
+        }
+        network::send(sender, "friendProof",
+                      std::format("1 {} {} {} {}", id, parts[2],
                                   proof.public_key, proof.signature));
       },
       scheduler::pipeline::main);
@@ -1315,24 +1355,28 @@ void refresh_friends(const std::vector<game::XUID> &steam_ids,
     return;
   }
 
+  const std::vector<game::net::netadr_t> masters =
+      server_list::get_master_servers();
+  std::unordered_set<friend_lookup::lookup::server_id> servers;
+  for (const game::net::netadr_t &master : masters)
+    servers.insert(server_id(master));
+
   std::string request;
   {
     std::scoped_lock lock(lookup_mutex);
     do {
       request = new_token();
     } while (lookup_requests.contains(request));
-    lookup_requests.emplace(request, lookup_state{.pending = pending,
-                                                  .online = {},
-                                                  .answered = {},
-                                                  .results = {},
-                                                  .done = std::move(callback)});
+    lookup_requests.emplace(request, lookup_state{{pending, std::move(servers)},
+                                                  std::move(callback)});
   }
-  const std::vector<game::net::netadr_t> masters =
-      server_list::get_master_servers();
   for (const game::XUID steam_id : pending) {
     const std::string payload = std::format("1 {} {}", request, steam_id);
     for (const game::net::netadr_t &master : masters)
-      network::send(master, "friendLookup", payload);
+      network::send(master, "friendLookup",
+                    is_private_master(master)
+                        ? std::format("{} {}", payload, KNOWS_PROOF)
+                        : payload);
   }
 
   scheduler::once([request] { finish_lookup(request); },
@@ -1370,6 +1414,7 @@ public:
     network::on("friendOffline", receive_friend_offline);
     network::on("friendOnline", receive_friend_online);
     network::on("friendOpen", receive_friend_open);
+    network::on("friendProve", receive_friend_prove);
     network::on("partyAsk", receive_party_ask);
     network::on("lobbyHost", receive_lobby_host);
     network::on("lobbyGame", receive_lobby_game);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,9 @@ struct friend_entry {
   status state{status::offline};
   std::string server_address;
   std::string join_token;
+  // Whether a list server checked that this is them, and not someone using
+  // their ID
+  bool proven{};
   // They invited us but we haven't added them, so they can't see or join our
   // party. Not saved
   bool invite_only{};
@@ -56,6 +60,10 @@ size_t get_recent_count();
 std::string get_known_name(uint64_t steam_id);
 
 bool connect_to_friend(uint64_t steam_id);
+// Joining shows the other side our IP address. If nobody checked that it's
+// them, this asks the player first
+void join_if_trusted(uint64_t steam_id, const std::string &address, bool proven,
+                     std::function<void()> join);
 void refresh_presence();
 void notify_presence_changed();
 
@@ -64,7 +72,7 @@ void reset_master_presence();
 void clear_master_presence(uint64_t steam_id);
 void set_closed_presence(uint64_t steam_id);
 void set_master_presence(uint64_t steam_id, const std::string &address,
-                         const std::string &join_token);
+                         const std::string &join_token, bool proven);
 
 // The game browser only gives party::connect_stub an address. Keep a stable
 // friend-id route so selecting an offline row never becomes connect 0.0.0.0.
