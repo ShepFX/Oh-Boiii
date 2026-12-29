@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -27,7 +28,7 @@ const (
 func main() {
 	listen := flag.String("listen", envOr("LISTEN", defaultListen), "IPv4 address and UDP port to listen on")
 	query := flag.String("query", "", "print the servers listed at this host:port, then exit")
-	scores := flag.String("scores", os.Getenv("SCORES"), "file to keep Free Run times in; without one they are forgotten at a restart")
+	scores := flag.String("scores", os.Getenv("SCORES"), "file to keep Free Run times in, with the ghosts next to it; without one they are forgotten at a restart")
 	remove := flag.String("remove", "", "remove this player's times from the -scores file and refuse new ones, then exit; stop the server first")
 	check := flag.Bool("check", false, "check that the list server on the -listen address answers, then exit")
 	flag.Parse()
@@ -80,17 +81,23 @@ func removePlayer(path, player string) error {
 		return err
 	}
 	book.remove(player)
-	return errors.Join(book.save(run{Player: player, Removed: true}), book.close())
+	var shelf ghostShelf
+	return errors.Join(book.save(run{Player: player, Removed: true}), book.close(),
+		shelf.open(filepath.Dir(path)), shelf.remove(player))
 }
 
 func serve(ctx context.Context, listen, scores string) error {
 	book := newScoreBook()
+	var shelf ghostShelf
 	if scores != "" {
 		var err error
 		if book, err = openScoreBook(scores); err != nil {
 			return err
 		}
 		defer book.close()
+		if err := shelf.open(filepath.Dir(scores)); err != nil {
+			return err
+		}
 	}
 	address, err := net.ResolveUDPAddr("udp4", listen)
 	if err != nil {
@@ -101,10 +108,10 @@ func serve(ctx context.Context, listen, scores string) error {
 		return err
 	}
 	defer conn.Close()
-	return serveOn(ctx, conn, slog.Default(), book)
+	return serveOn(ctx, conn, slog.Default(), book, shelf)
 }
 
-func serveOn(ctx context.Context, conn *net.UDPConn, log *slog.Logger, scores *scoreBook) error {
+func serveOn(ctx context.Context, conn *net.UDPConn, log *slog.Logger, scores *scoreBook, ghosts ghostShelf) error {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 
@@ -113,6 +120,7 @@ func serveOn(ctx context.Context, conn *net.UDPConn, log *slog.Logger, scores *s
 		_, _ = conn.WriteToUDPAddrPort(packet, to)
 	}, log)
 	s.scores = scores
+	s.ghosts = ghosts
 	log.Info("listening", "address", conn.LocalAddr())
 
 	buffer := make([]byte, 65536)

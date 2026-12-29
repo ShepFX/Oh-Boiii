@@ -43,7 +43,11 @@ A line of the file holds the course, the time, faults, retries, bullet penalties
 the date, the player's name and their board key. The board key is made from the
 player ID, so the boards don't show the ID itself. Addresses are not kept.
 
-To take a player and their times off for good, stop the server, use the key from
+Next to that file are up to four ghosts, `ghost_1` to `ghost_4`: for each course,
+the whole run of the fastest player who sent one, at most 256 KB each. A new one
+replaces the old one.
+
+To take a player, their times and their ghosts off for good, stop the server, use the key from
 the file and start it again:
 
 ```bash
@@ -93,6 +97,23 @@ milliseconds and already include the penalties.
 
 `scoreRows 1 <request> <board> <total> <part> <parts>` is followed by one line
 for each player: `<rank> <key> <time> <faults> <retries> <bullets> <date> <name>`.
+
+### Ghosts
+
+A ghost is a recorded run for others to race. It is sent in parts of 720 bytes,
+the last one shorter, as base64. Every answer is a `ghostResult 1 <request>`
+followed by:
+
+| Player sends                                                                             | Answer                                                  |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `ghostGet 1 <request> <nonce> <board> <part>`                                            | `data <hash> <size> <part> <base64>`, or `none`         |
+| `ghostOffer 1 <request> <nonce> <board> <time> <size> <hash> <public key> <signature>`   | `wanted <token>`, or `refused <reason>`                 |
+| `ghostPart 1 <request> <nonce> <board> <token> <part> <base64>`                          | `got <part>`, or `refused damaged` after the last part  |
+
+The hash is the SHA-256 of the whole file. A ghost is only wanted if its time is
+the player's own on that board, and faster than the ghost that is there. The
+server doesn't look inside the file. The game checks it, and only takes positions,
+directions and a kind of movement from it.
 
 ### Who can see a party's address
 

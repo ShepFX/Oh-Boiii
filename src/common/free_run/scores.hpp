@@ -45,6 +45,11 @@ struct submission {
   std::string refusal;
 };
 
+struct shared_ghost_file {
+  std::string hash; // Empty if the board has no ghost yet
+  std::string file; // Empty if the hash is the one we knew
+};
+
 // What a player is called on the boards, which don't show player IDs
 std::string get_player_key(uint64_t player_id);
 // The name as the boards store it
@@ -71,6 +76,15 @@ public:
                                    const std::string &name,
                                    const utils::cryptography::ecc::key &key);
 
+  // The ghost of the board's fastest run that has one. Nothing if the server
+  // can't be reached, or stops answering halfway
+  std::optional<shared_ghost_file> get_ghost(int board,
+                                             const std::string &known_hash);
+  // Offers the ghost of a time that is on the board. True if the server has it
+  // or doesn't want it, so it needn't be sent again
+  bool send_ghost(int board, int64_t time, const std::string &file,
+                  const utils::cryptography::ecc::key &key);
+
   // Another server doesn't know what this one gave us
   void forget_server();
 
@@ -88,6 +102,8 @@ private:
   bool refresh_nonce(int attempts);
   bool ask_with_nonce(const std::string &command, const std::string &details,
                       const std::string &answer, const reader &read);
+  bool ask_about_ghost(const std::string &command, const std::string &details,
+                       const reader &read, int attempts);
   std::optional<page> ask_for_rows(const std::string &command, int board,
                                    const std::string &details);
 };

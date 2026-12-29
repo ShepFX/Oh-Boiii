@@ -282,6 +282,23 @@ DataSources.BoiiiQuickSettingsGame = DataSourceHelpers.ListSetup("BoiiiQuickSett
         updateDvar
       )
     )
+    table.insert(
+      optionsTable,
+      CoD.OptionsUtility.CreateDvarSettings(
+        controller,
+        "Free Run Ghost",
+        "Race a see-through runner in Free Run: your own best run, or the fastest player's.",
+        "QuickSettings_boiii_freeRunGhost",
+        "boiii_freeRunGhost",
+        {
+          { option = "MENU_DISABLED", value = 0 },
+          { option = "Your Best", value = 1, default = true },
+          { option = "Fastest Player", value = 2 },
+        },
+        nil,
+        updateDvar
+      )
+    )
   end
 
   -- Max clients for custom games (MP only)

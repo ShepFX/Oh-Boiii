@@ -19,6 +19,11 @@ constexpr std::chrono::seconds NONCE_LIFETIME = 25s;
 constexpr int READ_ATTEMPTS = 2;
 constexpr size_t MAX_NAME_LENGTH = 32;
 constexpr size_t MAX_PARTS = 64;
+// The same as on the server
+constexpr size_t MAX_GHOST_SIZE = 256 * 1024;
+constexpr size_t GHOST_PART_SIZE = 720;
+// There are many parts in a row, so one lost packet mustn't end it all
+constexpr int GHOST_PART_ATTEMPTS = 4;
 
 // Takes the text up to the next separator, and the separator
 std::string_view take(std::string_view &text, const char separator = ' ') {
@@ -80,6 +85,11 @@ size_t get_character_length(const std::string_view text) {
     }
   }
   return length;
+}
+
+std::string hash_ghost(const std::string &file) {
+  return utils::string::to_lower(
+      utils::cryptography::sha256::compute(file, true));
 }
 } // namespace
 
@@ -193,6 +203,107 @@ client::submit(const run &run, const std::string &ticket,
   return result;
 }
 
+std::optional<shared_ghost_file>
+client::get_ghost(const int board, const std::string &known_hash) {
+  shared_ghost_file result{};
+  size_t size = 0;
+  const std::scoped_lock lock(mutex_);
+  for (size_t number = 1; number == 1 || result.file.size() < size; ++number) {
+    bool finished = false;
+    std::string part;
+    const auto read = [&](std::string_view text) {
+      const std::string_view outcome = take(text);
+      if (outcome == "none") {
+        finished = true;
+        return true;
+      }
+      const std::string_view hash = take(text);
+      size_t whole_size{};
+      size_t answered{};
+      if (outcome != "data" || hash.size() != 64 ||
+          !take_number(text, whole_size) || !take_number(text, answered) ||
+          answered != number || whole_size == 0 ||
+          whole_size > MAX_GHOST_SIZE) {
+        return false;
+      }
+      if (number == 1) {
+        result.hash = hash;
+        size = whole_size;
+        finished = hash == known_hash;
+      } else if (hash != result.hash) {
+        // Someone was faster just now
+        result = {};
+        finished = true;
+        return true;
+      }
+      part = utils::cryptography::base64::decode(std::string(text));
+      return part.size() ==
+             std::min(GHOST_PART_SIZE, size - (number - 1) * GHOST_PART_SIZE);
+    };
+    if (!ask_about_ghost("ghostGet", std::format("{} {}", board, number), read,
+                         number == 1 ? 1 : GHOST_PART_ATTEMPTS)) {
+      return std::nullopt;
+    }
+    if (finished) {
+      return result;
+    }
+    result.file += part;
+  }
+  if (hash_ghost(result.file) != result.hash) {
+    return std::nullopt;
+  }
+  return result;
+}
+
+bool client::send_ghost(const int board, const int64_t time,
+                        const std::string &file,
+                        const utils::cryptography::ecc::key &key) {
+  const std::string hash = hash_ghost(file);
+  const std::string signature = utils::string::dump_hex(
+      utils::cryptography::ecc::sign_message(
+          key, std::format("Oh-Boiii: my Free Run ghost\n{}\n{}\n{}", board,
+                           time, hash)),
+      "");
+  std::string token;
+  const std::scoped_lock lock(mutex_);
+  if (!ask_about_ghost(
+          "ghostOffer",
+          std::format("{} {} {} {} {} {}", board, time, file.size(), hash,
+                      utils::string::dump_hex(key.get_public_key(), ""),
+                      signature),
+          [&](std::string_view text) {
+            const std::string_view outcome = take(text);
+            token = outcome == "wanted" ? text : "";
+            return outcome == "refused" || !token.empty();
+          },
+          1)) {
+    return false;
+  }
+  if (token.empty()) {
+    return true;
+  }
+  for (size_t at = 0; at < file.size(); at += GHOST_PART_SIZE) {
+    const size_t number = at / GHOST_PART_SIZE + 1;
+    bool refused = false;
+    if (!ask_about_ghost(
+            "ghostPart",
+            std::format("{} {} {} {}", board, token, number,
+                        utils::cryptography::base64::encode(
+                            file.substr(at, GHOST_PART_SIZE))),
+            [&](std::string_view text) {
+              refused = take(text) == "refused";
+              size_t answered{};
+              return refused ||
+                     (take_number(text, answered) && answered == number);
+            },
+            GHOST_PART_ATTEMPTS) ||
+        refused) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void client::forget_server() {
   const std::scoped_lock lock(mutex_);
   nonce_.clear();
@@ -254,6 +365,17 @@ bool client::ask_with_nonce(const std::string &command,
       return true;
     }
     nonce_.clear();
+  }
+  return false;
+}
+
+bool client::ask_about_ghost(const std::string &command,
+                             const std::string &details, const reader &read,
+                             const int attempts) {
+  for (int attempt = 0; attempt < attempts; ++attempt) {
+    if (ask_with_nonce(command, details, "ghostResult", read)) {
+      return true;
+    }
   }
   return false;
 }

@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "free_run.hpp"
+#include "free_run_ghost.hpp"
 
 #include <loader/component_loader.hpp>
 
@@ -37,6 +38,8 @@ constexpr course COURSES[BOARD_COUNT] = {
 // How long a server that didn't answer is left alone, so menus don't wait for
 // it over and over
 constexpr std::chrono::seconds UNREACHABLE_PAUSE = 20s;
+// Ghosts can wait, and a list server may not have them at all
+constexpr std::chrono::seconds GHOST_UNREACHABLE_PAUSE = 10min;
 constexpr int TICKET_ATTEMPTS = 3;
 // Waits between tries to send a time
 constexpr std::chrono::seconds SUBMIT_DELAYS[] = {5s, 20s, 60s};
@@ -119,11 +122,16 @@ struct server_access {
 };
 
 utils::concurrency::container<server_access> server;
+// Ghosts take a while, which the leaderboard menus mustn't wait for
+utils::concurrency::container<server_access> ghost_server;
 utils::concurrency::container<std::unordered_set<uint64_t>> row_ids;
 
 template <typename T, typename F>
-std::optional<T> ask_server(const F &question, const bool ignore_pause) {
-  return server.access<std::optional<T>>(
+std::optional<T>
+ask_server(const F &question, const bool ignore_pause,
+           utils::concurrency::container<server_access> &from = server,
+           const std::chrono::seconds pause = UNREACHABLE_PAUSE) {
+  return from.access<std::optional<T>>(
       [&](server_access &access) -> std::optional<T> {
         const std::vector<game::net::netadr_t> lists =
             server_list::get_private_masters();
@@ -136,20 +144,9 @@ std::optional<T> ask_server(const F &question, const bool ignore_pause) {
         }
         std::optional<T> answer = question(access.talk);
         access.unreachable_until =
-            answer ? clock::time_point{} : clock::now() + UNREACHABLE_PAUSE;
+            answer ? clock::time_point{} : clock::now() + pause;
         return answer;
       });
-}
-
-int get_board() {
-  if (game::gametype().value_or("") != "fr") {
-    return 0;
-  }
-  const std::string_view map = game::get_mapname().value_or("");
-  const auto found = std::ranges::find(COURSES, map, &course::map);
-  return found == std::end(COURSES)
-             ? 0
-             : static_cast<int>(found - std::begin(COURSES)) + 1;
 }
 
 // Settings that change how the player moves, or how fast the game runs. This
@@ -201,6 +198,7 @@ std::optional<std::string> find_unfair_setting() {
 struct attempt {
   int board{};
   std::optional<std::string> unfair; // Why it doesn't count
+  bool sent{};                       // Meant for the leaderboard
 };
 
 game::EngineDependentDvar send_times;
@@ -253,7 +251,19 @@ void show_result(const submission &result, const int board) {
   }
 }
 
-void submit_run(const run &run, const std::string &ticket, const size_t tries) {
+void share_ghost(const run &run, const ghosts::shared_ghost &ghost) {
+  ask_server<bool>(
+      [&](client &client) {
+        return client.send_ghost(run.board, run.time, pack_ghost(*ghost),
+                                 auth::get_client_key())
+                   ? std::optional(true)
+                   : std::nullopt;
+      },
+      false, ghost_server, GHOST_UNREACHABLE_PAUSE);
+}
+
+void submit_run(const run &run, const std::string &ticket,
+                const ghosts::shared_ghost &ghost, const size_t tries) {
   if (!send_times.get_bool()) {
     return;
   }
@@ -265,10 +275,13 @@ void submit_run(const run &run, const std::string &ticket, const size_t tries) {
       true);
   if (result) {
     show_result(*result, run.board);
+    if (result->improved && ghost) {
+      share_ghost(run, ghost);
+    }
   } else if (tries < std::size(SUBMIT_DELAYS)) {
-    scheduler::once(
-        [run, ticket, tries] { submit_run(run, ticket, tries + 1); },
-        scheduler::pipeline::slow, SUBMIT_DELAYS[tries]);
+    scheduler::once([run, ticket, ghost,
+                     tries] { submit_run(run, ticket, ghost, tries + 1); },
+                    scheduler::pipeline::slow, SUBMIT_DELAYS[tries]);
   } else {
     toast::warn("Free Run leaderboard",
                 "Your time wasn't sent, the leaderboard can't be reached.");
@@ -284,11 +297,14 @@ void gscr_free_run_started(game::scr::scriptInstance_t) {
   current_attempt.reset();
 
   const int board = get_board();
-  if (board == 0 || !send_times.get_bool()) {
+  if (board == 0) {
     return;
   }
-  current_attempt = attempt{.board = board, .unfair = find_unfair_setting()};
-  if (!current_attempt->unfair) {
+  current_attempt = attempt{.board = board,
+                            .unfair = find_unfair_setting(),
+                            .sent = send_times.get_bool()};
+  ghosts::start(board);
+  if (current_attempt->sent && !current_attempt->unfair) {
     scheduler::once([number, board] { request_ticket(number, board); },
                     scheduler::pipeline::slow);
   }
@@ -299,12 +315,7 @@ void gscr_free_run_finished(const game::scr::scriptInstance_t inst) {
   check_settings();
   const std::optional<attempt> finished =
       std::exchange(current_attempt, std::nullopt);
-  if (!finished || !send_times.get_bool()) {
-    return;
-  }
-  if (finished->unfair) {
-    toast::info("Free Run leaderboard",
-                "This time doesn't count: " + *finished->unfair + ".");
+  if (!finished) {
     return;
   }
   const run run{.board = finished->board,
@@ -312,6 +323,16 @@ void gscr_free_run_finished(const game::scr::scriptInstance_t inst) {
                 .faults = game::scr::Scr_GetInt(inst, 1),
                 .retries = game::scr::Scr_GetInt(inst, 2),
                 .bullets = game::scr::Scr_GetInt(inst, 3)};
+  const ghosts::shared_ghost ghost =
+      finished->unfair ? nullptr : ghosts::finish(run);
+  if (!finished->sent || !send_times.get_bool()) {
+    return;
+  }
+  if (finished->unfair) {
+    toast::info("Free Run leaderboard",
+                "This time doesn't count: " + *finished->unfair + ".");
+    return;
+  }
   const std::string ticket = current_ticket.copy().ticket;
   if (ticket.empty()) {
     toast::warn("Free Run leaderboard",
@@ -319,7 +340,7 @@ void gscr_free_run_finished(const game::scr::scriptInstance_t inst) {
                 "when the run began.");
     return;
   }
-  scheduler::once([run, ticket] { submit_run(run, ticket, 0); },
+  scheduler::once([run, ticket, ghost] { submit_run(run, ticket, ghost, 0); },
                   scheduler::pipeline::slow);
 }
 
@@ -342,6 +363,17 @@ struct component final : client_component {
 };
 } // namespace
 
+int get_board() {
+  if (game::gametype().value_or("") != "fr") {
+    return 0;
+  }
+  const std::string_view map = game::get_mapname().value_or("");
+  const auto found = std::ranges::find(COURSES, map, &course::map);
+  return found == std::end(COURSES)
+             ? 0
+             : static_cast<int>(found - std::begin(COURSES)) + 1;
+}
+
 std::optional<page> get_top(const int board, const int first_rank,
                             const size_t count) {
   return ask_server<page>(
@@ -353,6 +385,13 @@ std::optional<page> get_players(const int board,
                                 const std::vector<uint64_t> &ids) {
   return ask_server<page>(
       [&](client &client) { return client.get_players(board, ids); }, false);
+}
+
+std::optional<shared_ghost_file> get_ghost(const int board,
+                                           const std::string &known_hash) {
+  return ask_server<shared_ghost_file>(
+      [&](client &client) { return client.get_ghost(board, known_hash); },
+      false, ghost_server, GHOST_UNREACHABLE_PAUSE);
 }
 
 uint64_t get_row_id(const std::string &player,
