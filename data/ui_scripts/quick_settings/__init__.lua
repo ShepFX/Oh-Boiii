@@ -257,6 +257,22 @@ DataSources.BoiiiQuickSettingsGame = DataSourceHelpers.ListSetup("BoiiiQuickSett
 
   if Engine.CurrentSessionMode() == Enum.eModes.MODE_MULTIPLAYER then
     table.insert(optionsTable, toggle(controller, "boiii_advancedBots", "Advanced Bots", ADVANCED_BOTS_DESC))
+    table.insert(
+      optionsTable,
+      CoD.OptionsUtility.CreateDvarSettings(
+        controller,
+        "Free Run Leaderboard",
+        "Send your Free Run times to the public leaderboards, with your player name.",
+        "QuickSettings_boiii_freeRunLeaderboard",
+        "boiii_freeRunLeaderboard",
+        {
+          { option = "MENU_DISABLED", value = 0 },
+          { option = "MENU_ENABLED", value = 1, default = true },
+        },
+        nil,
+        updateDvar
+      )
+    )
   end
 
   -- Max clients for custom games (MP only)

@@ -1,5 +1,7 @@
 # Oh-Boiii
 
+![Oh-Boiii: a masked operator in a combat helmet](docs/images/oh-boiii.jpg)
+
 A client and dedicated server for Call of Duty: Black Ops III. Join a server and
 its custom map and mod download by themselves.
 
@@ -7,10 +9,18 @@ its custom map and mod download by themselves.
   [FastDL](docs/fastdl.md)
 - **Server browser** with search, sorting, filters, favorites, map pictures and
   a LAN tab
+- **FSR upscaling** for more FPS, see [Graphics](#graphics)
 - **Original progression:** you earn levels, unlocks and GobbleGums by playing,
   as in the original game
 - **Multiplayer and zombies**, with custom maps and mods
+- **Free Run leaderboards** for everyone who plays Oh-Boiii. They show your
+  player name and times, and you can turn that off, see [Free Run](#free-run)
 - **Workshop downloads** from inside the client
+- **Co-op campaign on dedicated servers** for up to 4 players, one mission after
+  the other. This is new and only partly tested, see
+  [Campaign servers](#campaign-server-setup)
+- **Dead Ops Arcade on dedicated servers** for up to 4 players. This is new too,
+  see [Dead Ops Arcade servers](#dead-ops-arcade-server-setup)
 - **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
   support
 - **GSC scripting** with extra functions, see
@@ -19,13 +29,21 @@ its custom map and mod download by themselves.
 **[Download](https://github.com/ShepFX/Oh-Boiii/releases/latest)** ·
 **[Get help or report a bug](https://github.com/ShepFX/Oh-Boiii/issues)**
 
+This page describes version 3.5.0. If the download page doesn't have 3.5.0 yet,
+older versions there don't have everything listed here, such as co-op
+campaign and Dead Ops Arcade on dedicated servers.
+
 ## Contents
 
 - [Install](#install)
 - [Joining a server](#joining-a-server)
+- [Graphics](#graphics)
+- [Free Run](#free-run)
 - [Mods and custom maps](#mods-and-custom-maps)
 - [Hosting a server](#hosting-a-server)
 - [Zombies servers](#zombies-server-setup)
+- [Campaign servers](#campaign-server-setup)
+- [Dead Ops Arcade servers](#dead-ops-arcade-server-setup)
 - [Command line arguments](#command-line-arguments)
 - [Help](#help)
 - [Building from source](#building-from-source)
@@ -83,10 +101,51 @@ come from the Steam Workshop, as long as the server says which item it uses.
 You're only asked first if a mod has DLLs, as those can do anything on your PC.
 [FastDL](docs/fastdl.md) says where the files go and how to turn this off.
 
-You can join a Multiplayer server from the Zombies menu. The game goes through
-the main menu to switch, which can take up to 30 seconds. Joining a Zombies
-server from the Multiplayer menu isn't fully tested yet. If the screen stays
-black, open the Zombies menu first and join from there.
+You can join a Multiplayer server from the Zombies menu, and the other way
+around. The game goes through the main menu to switch, and a small panel shows
+that it's switching. While the map loads, you see its video and then its picture
+until the match starts. You can cancel on the panel and on the loading screen.
+
+## Graphics
+
+**FSR Upscaling** is in the graphics settings, under **Video**. It draws the 3D
+picture smaller for more FPS, then sharpens it back up to your screen with AMD
+FSR 1. It's off by default and works on any graphics card.
+
+| Level         | Drawn at |
+| :------------ | :------- |
+| Ultra Quality | 77%      |
+| Quality       | 67%      |
+| Balanced      | 59%      |
+| Performance   | 50%      |
+
+A lower percentage gives more FPS and a softer picture. The level sets **Render
+Resolution** for you, and menus and the HUD stay at full resolution. If edges
+shimmer or look harsh, lower **FSR Sharpness**.
+
+You can raise the FPS limit in the same settings, but movement can feel off
+above 250 FPS.
+
+## Free Run
+
+Each Free Run course has a worldwide leaderboard, in the game's own leaderboard
+menu: Alpha, Sidewinder, Infected and Blackout. Your time is sent by itself when
+you finish a run, and only your best one is kept.
+
+**What is sent and shown:** everyone can see your player name, the time, the
+penalties and the date. The server also stores a code made from your player ID,
+which tells players with the same name apart, but not the ID or your IP address.
+It stores nothing else about you or your PC.
+
+**To turn it off:** in the Multiplayer menu, open **OH-BOIII SETTINGS**, go to
+the **Game** tab and set **Free Run Leaderboard** to Disabled. Nothing about your
+runs is sent from then on, and you can still look at the leaderboards. Times you
+already sent stay on them.
+
+A run counts if the game is unchanged: no cheats, mods or custom scripts, and
+settings such as `timescale`, `g_speed` and `bg_gravity` at their defaults from
+start to finish. If a run doesn't count, the game says why. It also needs to
+reach the leaderboard when the run starts.
 
 ## Mods and custom maps
 
@@ -106,8 +165,9 @@ Items that Steam downloaded are in
 `Steam/steamapps/workshop/content/311210/<number>/`. Copy that folder and give
 it the name of the mod or map.
 
-If a mod shows an "unsafe Lua" warning, it needs the `-unsafe-lua` argument.
-Only use that with mods you trust.
+If a mod shows an "unsafe Lua" warning, choose **Yes** only if you trust that
+mod. The answer counts for that mod until you close the game. The `-unsafe-lua`
+argument allows it for everything, including mods from servers you join.
 
 ## Hosting a server
 
@@ -215,6 +275,134 @@ zone/zm_zod_patch.ff
 - `zm_stalingrad` - Gorod Krovi
 - `zm_genesis` - Revelations
 
+## Campaign Server Setup
+
+A dedicated server can host the campaign from version 3.5.0. When a mission ends,
+the server goes on to the next one, and after the last it starts over.
+
+This is new. One player has played parts of the first mission and gone on to the
+second. The changes between all the missions have only been tested with bots, by
+skipping to each mission's end. No mission has been played from start to finish,
+and co-op with several players hasn't been tested yet.
+
+### Required Files
+
+The dedicated server package has no campaign files. Copy these from the `zone/`
+folder of your full game to your server's `zone/` folder:
+
+**Common Campaign Files:**
+
+```
+zone/cp_common.fd
+zone/cp_common.ff
+zone/cp_common_all.ff
+zone/cp_patch.ff
+zone/en_cp_common.fd
+zone/en_cp_common.ff
+zone/en_cp_common_all.ff
+zone/en_cp_patch.ff
+```
+
+**Mission Files (Example: the first mission):**
+
+```
+zone/cp_mi_eth_prologue.ff
+zone/cp_mi_eth_prologue_patch.ff
+zone/en_cp_mi_eth_prologue.ff
+zone/en_cp_mi_eth_prologue_patch.ff
+```
+
+Copy the same four files for every mission. If the next mission's files are
+missing, the server goes back to `sv_maprotation`. In the order they're played:
+
+1. `cp_mi_eth_prologue`
+2. `cp_mi_zurich_newworld`
+3. `cp_mi_sing_blackstation`
+4. `cp_mi_sing_biodomes`, `cp_mi_sing_biodomes2`
+5. `cp_mi_sing_sgen`
+6. `cp_mi_sing_vengeance`
+7. `cp_mi_cairo_ramses`, `cp_mi_cairo_ramses2`
+8. `cp_mi_cairo_infection`, `cp_mi_cairo_infection2`, `cp_mi_cairo_infection3`
+9. `cp_mi_cairo_aquifer`
+10. `cp_mi_cairo_lotus`, `cp_mi_cairo_lotus2`, `cp_mi_cairo_lotus3`
+11. `cp_mi_zurich_coalescence`
+
+Three missions share files between their parts, so copy these too:
+
+```
+zone/cp_mrg_sing_biodomes.ff
+zone/cp_mrg_cairo_ramses.ff
+zone/cp_mrg_cairo_lotus.ff
+zone/en_cp_mrg_sing_biodomes.ff
+zone/en_cp_mrg_cairo_ramses.ff
+zone/en_cp_mrg_cairo_lotus.ff
+```
+
+You don't need the sound files. Start the server with `-nosnd`, and players
+still hear the voices, because their own game has them.
+
+### Settings
+
+In your server's cfg, set the mode and the mission, then the number of players:
+
+```
+set sv_lobby_mode "cp"
+set sv_skip_lobby "1"
+set sv_maprotation "gametype coop map cp_mi_eth_prologue"
+set com_maxclients "4"
+```
+
+`sv_maprotation` only needs the mission to start with. The game picks the next
+one itself.
+
+The server skips the safehouses between missions. To visit them, copy the files
+of `cp_sh_singapore`, `cp_sh_cairo` and `cp_sh_mobile` too, and set
+`sv_skip_safehouses` to `0`. This hasn't been tested.
+
+At the end of a mission, the server waits up to 1 minute for players to close the
+report, and up to 2 minutes for players who are still loading.
+
+Only the player in the first slot can skip cutscenes, as the host does in the
+original game. Press a button to see the prompt, then hold left mouse, or the
+jump button on a gamepad. Some cutscenes can't be skipped.
+
+## Dead Ops Arcade Server Setup
+
+A dedicated server can host Dead Ops Arcade for up to 4 players from version
+3.5.0. One player has played it to game over, after which a new game starts by
+itself. It hasn't been tested with several players yet. After each round the
+game waits until a player walks through an exit.
+
+It's made with campaign's files, so copy the common campaign files from
+[Campaign servers](#campaign-server-setup), and these from the `zone/` folder of
+your full game:
+
+```
+zone/cp_doa_bo3.fd
+zone/cp_doa_bo3.ff
+zone/cp_doa_bo3.xpak
+zone/cp_doa_bo3_d.xpak
+zone/cp_doa_bo3_patch.ff
+zone/cp_doa_bo3_patch.xpak
+zone/en_cp_doa_bo3.fd
+zone/en_cp_doa_bo3.ff
+zone/en_cp_doa_bo3.xpak
+zone/en_cp_doa_bo3_d.xpak
+zone/en_cp_doa_bo3_patch.ff
+```
+
+Start the server with `-nosnd`, and use these settings in its cfg:
+
+```
+set sv_lobby_mode "doa"
+set sv_skip_lobby "1"
+set sv_maprotation "gametype doa map cp_doa_bo3"
+set com_maxclients "4"
+```
+
+The server browser lists it under Zombies. Players on versions before 3.5.0 find
+it under Campaign.
+
 ## Command line arguments
 
 For example `oh-boiii.exe -nointro -console`.
@@ -281,7 +469,7 @@ build.bat
 The result is `build/bin/x64/Release/oh-boiii.exe`.
 
 The newest work is on the `own-client` branch. Each release has a tag, such as
-`v3.2.0`, so use `git checkout v3.2.0` before you build to get that version.
+`v3.5.0`, so use `git checkout v3.5.0` before you build to get that version.
 
 ## Credits and license
 
@@ -292,7 +480,15 @@ are in this repository's history. The Workshop downloader is by
 Theater builds on the work of [Viktor_SMI](https://github.com/ViktorSMI). It's
 under the [GPL-3.0 license](LICENSE), like the original.
 
+It also uses [AMD FSR 1](src/client/component/fsr/shaders/fsr1.hlsl) under the
+MIT license, and the Barlow Condensed and Noto fonts under the
+[SIL Open Font License](data/launcher/fonts/OFL.txt). The libraries in `deps`
+have their own licenses.
+
 ## Disclaimer
+
+Oh-Boiii is not affiliated with or endorsed by Activision or Treyarch. Call of
+Duty and Black Ops are trademarks of Activision.
 
 This software has been created purely for the purposes of academic research and
 to preserve access to Call of Duty: Black Ops III multiplayer and zombies modes.

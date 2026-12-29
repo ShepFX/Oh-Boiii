@@ -327,7 +327,7 @@ func TestOverTheNetwork(t *testing.T) {
 	target := conn.LocalAddr().String()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveOn(ctx, conn, slog.New(slog.DiscardHandler)) }()
+	go func() { done <- serveOn(ctx, conn, slog.New(slog.DiscardHandler), newScoreBook()) }()
 
 	game, err := net.Dial("udp4", target)
 	if err != nil {

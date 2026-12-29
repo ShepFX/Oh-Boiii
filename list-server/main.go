@@ -27,6 +27,8 @@ const (
 func main() {
 	listen := flag.String("listen", envOr("LISTEN", defaultListen), "IPv4 address and UDP port to listen on")
 	query := flag.String("query", "", "print the servers listed at this host:port, then exit")
+	scores := flag.String("scores", os.Getenv("SCORES"), "file to keep Free Run times in; without one they are forgotten at a restart")
+	remove := flag.String("remove", "", "remove this player's times from the -scores file and refuse new ones, then exit; stop the server first")
 	check := flag.Bool("check", false, "check that the list server on the -listen address answers, then exit")
 	flag.Parse()
 
@@ -40,10 +42,12 @@ func main() {
 		for _, server := range servers {
 			fmt.Println(server)
 		}
+	case *remove != "":
+		err = removePlayer(*scores, *remove)
 	default:
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		err = serve(ctx, *listen)
+		err = serve(ctx, *listen, *scores)
 	}
 	if err != nil {
 		slog.Error("stopped", "error", err)
@@ -67,7 +71,27 @@ func localTarget(listen string) string {
 	return netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), address.Port()).String()
 }
 
-func serve(ctx context.Context, listen string) error {
+func removePlayer(path, player string) error {
+	if path == "" || !validPlayerKey(player) {
+		return errors.New("-remove needs -scores and a player, as the log shows them")
+	}
+	book, err := openScoreBook(path)
+	if err != nil {
+		return err
+	}
+	book.remove(player)
+	return errors.Join(book.save(run{Player: player, Removed: true}), book.close())
+}
+
+func serve(ctx context.Context, listen, scores string) error {
+	book := newScoreBook()
+	if scores != "" {
+		var err error
+		if book, err = openScoreBook(scores); err != nil {
+			return err
+		}
+		defer book.close()
+	}
 	address, err := net.ResolveUDPAddr("udp4", listen)
 	if err != nil {
 		return err
@@ -77,10 +101,10 @@ func serve(ctx context.Context, listen string) error {
 		return err
 	}
 	defer conn.Close()
-	return serveOn(ctx, conn, slog.Default())
+	return serveOn(ctx, conn, slog.Default(), book)
 }
 
-func serveOn(ctx context.Context, conn *net.UDPConn, log *slog.Logger) error {
+func serveOn(ctx context.Context, conn *net.UDPConn, log *slog.Logger, scores *scoreBook) error {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 
@@ -88,6 +112,7 @@ func serveOn(ctx context.Context, conn *net.UDPConn, log *slog.Logger) error {
 		// A packet that can't be delivered is the same as one that got lost
 		_, _ = conn.WriteToUDPAddrPort(packet, to)
 	}, log)
+	s.scores = scores
 	log.Info("listening", "address", conn.LocalAddr())
 
 	buffer := make([]byte, 65536)

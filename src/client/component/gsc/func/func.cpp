@@ -144,6 +144,14 @@ CScr_GetMethodReverseLookup_SearchCustom(BuiltinMethod method) {
   return CScr_GetMethodReverseLookup_hook.invoke<ScrVarCanonicalName_t>(method);
 }
 
+// Servers always run with fs_game "usermaps", which the engine counts as a mod
+// even on the game's own maps
+void IsUsingMods_IgnoreUsermapsFolder(scriptInstance_t inst) {
+  const std::string_view mod = ugc::active_mod->publisherId;
+  push(inst, (!mod.empty() && mod != "usermaps") ||
+                 ugc::active_usermap->publisherId[0] != '\0');
+}
+
 void PlayerCmd_IsHost_DelegateToFirstClient(scriptInstance_t inst,
                                             scr_entref_t *entref) {
   if (entref->classnum == 0) {
@@ -158,6 +166,38 @@ void PlayerCmd_IsHost_DelegateToFirstClient(scriptInstance_t inst,
   } else {
     Scr_ObjectError(SCRIPTINSTANCE_SERVER, "not an entity");
   }
+}
+
+// The game asks the host's own mouse or gamepad here, so on a dedicated server
+// the button is never pressed and campaign's cutscenes can't be skipped. This
+// looks at what the player sent instead. The button is left mouse, or the
+// gamepad's jump button
+void PlayerCmd_PrimaryButtonPressed_FromPlayer(scriptInstance_t inst,
+                                               scr_entref_t *entref) {
+  // From the game's code for AttackButtonPressed and JumpButtonPressed,
+  // `gclient_s` has no names for these
+  constexpr size_t BUTTONS_OFFSET = 0x16FFC;
+  constexpr size_t LATCHED_BUTTONS_OFFSET = 0x17020;
+  constexpr uint32_t ATTACK = 0x80000000;
+  constexpr uint32_t JUMP = 0x200000;
+
+  if (entref->classnum != 0) {
+    Scr_ObjectError(SCRIPTINSTANCE_SERVER, "not an entity");
+    return;
+  }
+  const level::gentity_t *ent = level::entity(entref->u.entnum);
+  if (!ent || !ent->client) {
+    Scr_ObjectError(
+        SCRIPTINSTANCE_SERVER,
+        utils::string::va("entity %i is not a player", entref->u.entnum));
+    return;
+  }
+
+  const auto *client = reinterpret_cast<const uint8_t *>(ent->client);
+  const uint32_t buttons =
+      *reinterpret_cast<const uint32_t *>(client + BUTTONS_OFFSET) |
+      *reinterpret_cast<const uint32_t *>(client + LATCHED_BUTTONS_OFFSET);
+  push(inst, (buttons & (ATTACK | JUMP)) != 0);
 }
 
 } // namespace
@@ -238,6 +278,12 @@ struct component final : generic_component {
     if (game::is_server()) {
       game::scr::builtin::table::player_methods->IsHost.actionFunc =
           PlayerCmd_IsHost_DelegateToFirstClient;
+      game::scr::builtin::table::player_methods->PrimaryButtonPressedLocal
+          .actionFunc = PlayerCmd_PrimaryButtonPressed_FromPlayer;
+
+      // The game's scripts give no Liquid Divinium when mods are in use
+      game::scr::builtin::table::bg::util_functions->IsUsingMods.actionFunc =
+          IsUsingMods_IgnoreUsermapsFolder;
     }
   }
 };

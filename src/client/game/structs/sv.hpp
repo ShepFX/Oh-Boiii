@@ -1202,5 +1202,29 @@ struct NetFieldList {
   const char *fieldArrayName;
 };
 
+enum class MapSwitchState_t : int32_t {
+  IDLE = 0,
+  WAITING = 1, // clients were told to load the next map
+  SWITCHING = 2,
+};
+
+// Dedicated server only, not checked in the client
+struct MapSwitch {
+  MapSwitchState_t state;
+  char __pad0[0x8];
+  bool preloadOnly;
+  char map[0x100];
+  char gametype[0x20];
+  char __pad1[0x3];
+  int32_t lighting;
+  bool switchRequested;
+};
+#ifdef __cplusplus
+ASSERT_OFFSET(MapSwitch, preloadOnly, 0xC);
+ASSERT_OFFSET(MapSwitch, gametype, 0x10D);
+ASSERT_OFFSET(MapSwitch, lighting, 0x130);
+ASSERT_OFFSET(MapSwitch, switchRequested, 0x134);
+#endif
+
 } // namespace sv
 } // namespace game

@@ -46,15 +46,6 @@ bool is_device_name(const std::string_view part) {
           stem[3] >= '0' && stem[3] <= '9');
 }
 
-bool is_program(const std::string_view name) {
-  return is_one_of(
-      extension_of(name),
-      std::to_array<std::string_view>(
-          {".exe", ".com", ".scr", ".pif", ".bat", ".cmd", ".ps1", ".psm1",
-           ".vbs", ".vbe", ".js",  ".jse", ".wsf", ".wsh", ".hta", ".msi",
-           ".msp", ".lnk", ".url", ".reg", ".cpl", ".jar", ".sys", ".drv"}));
-}
-
 bool is_sha1(const std::string_view text) {
   return text.size() == 40 && std::ranges::all_of(text, [](const char c) {
            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
@@ -126,8 +117,7 @@ read_manifest(const std::string_view json) {
         .sha1 = utils::string::to_lower(
             {entry[2].GetString(), entry[2].GetStringLength()}),
     };
-    if (!is_safe_name(file.name) || is_program(file.name) ||
-        !is_sha1(file.sha1) ||
+    if (!is_shareable(file.name) || !is_sha1(file.sha1) ||
         !names.insert(utils::string::to_lower(file.name)).second) {
       return std::nullopt;
     }
@@ -157,6 +147,13 @@ bool is_safe_name(const std::string_view name) {
 bool is_library(const std::string_view name) {
   return is_one_of(extension_of(name),
                    std::to_array<std::string_view>({".dll", ".asi", ".ocx"}));
+}
+
+bool has_program_code(const std::filesystem::path &file) {
+  std::ifstream in(file, std::ios::binary);
+  std::array<char, 2> start{};
+  return in.read(start.data(), start.size()) && start[0] == 'M' &&
+         start[1] == 'Z';
 }
 
 bool is_shareable(const std::string_view name) {

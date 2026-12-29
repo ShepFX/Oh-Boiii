@@ -103,6 +103,15 @@ utils::concurrency::container<std::vector<server_query>> &get_server_queries() {
   return server_queries;
 }
 
+// For our own questions and messages, so the name mustn't be able to look like
+// a part of them
+std::string get_plain_server_name(const std::string &hostname) {
+  std::string name =
+      server_browser::strip_colors(server_browser::clean_text(hostname, 64));
+  std::erase(name, '"');
+  return name.empty() ? "Unnamed server" : name;
+}
+
 void connect_to_lobby(const game::ControllerIndex_t controllerIndex,
                       const game::net::netadr_t &addr,
                       const std::string_view &mapname,
@@ -856,7 +865,7 @@ void handle_connect_query_response(const bool success,
   };
 
   fastdl::server_content content{};
-  content.server_name = server_browser::strip_colors(info.get("hostname"));
+  content.server_name = get_plain_server_name(info.get("hostname"));
   if (!base_uri.empty()) {
     content.base_urls.push_back(base_uri);
   }

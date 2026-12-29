@@ -2,8 +2,11 @@
 
 The public server list for Oh-Boiii. Dedicated servers register with it, the
 in-game browser reads it, and it introduces friends who want to join each
-other's games. It keeps everything in memory, so there is no database: after a
-restart, servers are back at their next heartbeat, within 5 minutes.
+other's games. It also keeps the Free Run leaderboards.
+
+There is no database. Servers and parties are only in memory: after a restart,
+servers are back at their next heartbeat, within 5 minutes. Free Run times are in
+one small file.
 
 ## Run it
 
@@ -30,6 +33,30 @@ To see what is listed, from any machine:
 go run . -query list.example.com:20810
 ```
 
+## Free Run times
+
+`-scores <file>`, or `SCORES`, names the file with the times. The compose file
+keeps it in a volume. Without it, times are forgotten at a restart.
+
+There is one board per course, with each player's best run, up to 5000 players.
+A line of the file holds the course, the time, faults, retries, bullet penalties,
+the date, the player's name and their board key. The board key is made from the
+player ID, so the boards don't show the ID itself. Addresses are not kept.
+
+To take a player and their times off for good, stop the server, use the key from
+the file and start it again:
+
+```bash
+docker compose stop
+docker compose run --rm list-server -remove 0123456789abcdef
+docker compose up -d
+```
+
+A time only counts if it is signed with the key its player ID is made from, and
+if the run's ticket is at least as old as the time. That stops someone posting
+as another player, and runs on a sped-up game. It can't prove how a run was
+played: someone who changes the client can still wait and send a made-up time.
+
 ## Protocol
 
 Every message is one UDP packet: four `0xFF` bytes, a command, one separator and
@@ -50,6 +77,22 @@ the text. Commands are not case sensitive.
 
 A `getserversResponse` holds a backslash, four address bytes and two port bytes
 (network order) for each server. The last packet ends with `\EOT\0\0\0`.
+
+### Free Run messages
+
+`<board>` is 1 to 4: Alpha, Sidewinder, Infected and Blackout. Times are in
+milliseconds and already include the penalties.
+
+| Player sends                                                                                              | Answer                                                                           |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `scoreHello 1 <request>`                                                                                  | `scoreNonce 1 <request> <nonce>`, for this address, good for at least 30 seconds |
+| `scoreTop 1 <request> <nonce> <board> <first rank> <count>`                                               | `scoreRows`, below                                                               |
+| `scorePlayers 1 <request> <nonce> <board> <key,key,...>`                                                  | `scoreRows`, below                                                               |
+| `scoreStart 1 <request> <nonce> <board> <key>`                                                            | `scoreTicket 1 <request> <ticket>`                                               |
+| `scoreSubmit 1 <request> <nonce> <board> <ticket> <time> <faults> <retries> <bullets> <public key> <signature> <name>` | `scoreResult 1 <request> saved <rank>`, `slower <rank>` or `refused <reason>`    |
+
+`scoreRows 1 <request> <board> <total> <part> <parts>` is followed by one line
+for each player: `<rank> <key> <time> <faults> <retries> <bullets> <date> <name>`.
 
 ### Who can see a party's address
 

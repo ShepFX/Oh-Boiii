@@ -2,6 +2,8 @@
 
 #include <loader/component_loader.hpp>
 
+#include <game/utils.hpp>
+
 #include <utils/flags.hpp>
 #include <utils/hook.hpp>
 #include <utils/string.hpp>
@@ -42,7 +44,15 @@ void spawn_server_stub(game::ControllerIndex_t controllerIndex,
   game::com::Com_SessionMode_SetGameMode(
       game::eGameModes::MATCHMAKING_PLAYLIST);
 
-  spawn_server_hook.invoke(controllerIndex, server, preload, savegame);
+  // The game's own map switch counts on the host's client having loaded the map
+  // already. There is none here, so load it like any other map
+  const bool map_switch = preload == game::MapPreload::IN_GAME;
+  spawn_server_hook.invoke(controllerIndex, server,
+                           map_switch ? game::MapPreload::NONE : preload,
+                           savegame);
+  if (map_switch) {
+    game::sv::SV_MapSwitch_MapSpawned(preload);
+  }
 }
 
 uint64_t sv_get_player_xuid_stub(const int client_num) {
@@ -151,6 +161,12 @@ struct component final : server_component {
     utils::hook::jump(0x140500980_g, is_online_stub);
     utils::hook::jump(0x1402565D0_g, is_online_stub);
     patch_is_mod_loaded_checks();
+
+    // The client registers this in LootConfig_Init, which the server doesn't
+    // have, and the ranked playlists turned it on. The game's scripts only hand
+    // out Liquid Divinium and Cryptokeys when it is set.
+    game::register_dvar_bool("loot_enabled", true, game::dvarFlags_e::NONE,
+                             "Players earn Liquid Divinium and Cryptokeys");
 
     spawn_server_hook.create(game::sv::SV_SpawnServer, spawn_server_stub);
 

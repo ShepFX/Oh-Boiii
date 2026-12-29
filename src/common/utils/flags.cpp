@@ -133,6 +133,12 @@ int32_t parse_flags(int argc, char *argv[]) {
             "pre-checks")
       .default_value(false)
       .implicit_value(true);
+  program.add_argument("-install-client-patch", "--install-client-patch")
+      .help("Replace BlackOps3.exe in the current folder with the compatible "
+            "version and exit. Oh-Boiii uses this itself when that needs "
+            "admin rights")
+      .default_value(false)
+      .implicit_value(true);
   program.add_argument("-no-mod-update", "--no-mod-update")
       .help("Don't update the dedicated server's Workshop mod on startup")
       .default_value(false)

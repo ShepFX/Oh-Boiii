@@ -50,6 +50,8 @@ pool::XAssetEntryPoolEntry *DB_GetAssetEntryPoolEntryByName(const char *name,
                                                             XAssetType type);
 void DB_InitBSPGlobals_Impl();
 void *DB_AssetPoolAlloc_Impl(XAssetType type);
+// Held while a slot is taken from an asset pool or given back
+std::unique_lock<std::mutex> lock_asset_pools();
 } // namespace pool
 } // namespace xasset
 } // namespace db

@@ -115,6 +115,11 @@ void scr_get_num_expected_players() {
 void sv_execute_client_messages_stub(game::sv::client_s *client,
                                      game::net::msg::msg_t *msg) {
   if ((client->reliableSequence - client->reliableAcknowledge) < 0) {
+    game::com::Com_Printf(
+        game::consoleChannel_e::CHANNEL_DONT_FILTER,
+        game::consoleLabel_e::DEFAULT,
+        "Dropping client '%s': confirmed command %d, but only %d were sent\n",
+        client->name, client->reliableAcknowledge, client->reliableSequence);
     client->reliableAcknowledge = client->reliableSequence;
     game::sv::SV_DropClient(client, "EXE_LOSTRELIABLECOMMANDS", true, true);
     return;
@@ -289,6 +294,18 @@ void AddRow_Trace(game::lobby::debug::DebugSystem system, const char *str) {
 }
 #endif
 
+utils::hook::detour BG_GetNotetrackFraction_hook;
+// Animation 0 is the root of the animation tree, so it has no notetracks and
+// looking for them crashes. Players who haven't spawned have it
+float BG_GetNotetrackFraction_stub(const void *anims, const int32_t anim_index,
+                                   const game::scr::ScrString_t notetrack) {
+  if (anim_index == 0) {
+    return 0.0f;
+  }
+  return BG_GetNotetrackFraction_hook.invoke<float>(anims, anim_index,
+                                                    notetrack);
+}
+
 utils::hook::detour G_RegisterSoundWait_hook;
 #ifndef NDEBUG
 utils::hook::detour SND_HashName_hook;
@@ -389,6 +406,8 @@ struct component final : generic_component {
   DEFINE_COMPONENT_NAME("patches");
 
   void post_unpack() override {
+    BG_GetNotetrackFraction_hook.create(game::bg::BG_GetNotetrackFraction.get(),
+                                        BG_GetNotetrackFraction_stub);
     G_RegisterSoundWait_hook.create(game::G_RegisterSoundWait.get(),
                                     game::G_RegisterSoundWait_Impl);
 #ifndef NDEBUG

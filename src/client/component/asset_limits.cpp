@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include <game/impl/db/db.hpp>
+#include <game/impl/db/image_slots.hpp>
 #include <loader/component_loader.hpp>
 
 #include <utils/hook.hpp>
@@ -11,6 +12,7 @@
 #include <rapidjson/document.h>
 
 #include "asset_limits.hpp"
+#include "com.hpp"
 #include "script.hpp"
 
 namespace asset_limits {
@@ -444,16 +446,60 @@ void apply_asset_limits() {
   }
 }
 
+// Without it the record of free image slots would be wrong
+bool release_hooked = false;
+
+void check_image_slots(const char *when, const char *level) {
+  const std::unique_lock lock = pool::lock_asset_pools();
+  pool::image_slots::check(std::format("{} {}", when, level));
+}
+
 utils::hook::detour DB_AssetPoolInit_hook;
 void DB_AssetPoolInit_stub() {
   DB_AssetPoolInit_hook.invoke();
   apply_asset_limits();
   pool::DB_InitBSPGlobals_Impl();
 
+  if (release_hooked) {
+    const std::unique_lock lock = pool::lock_asset_pools();
+    pool::image_slots::track();
+  }
+
   script::load_rawfiles();
 }
 
 utils::hook::detour DB_AssetPoolAlloc_hook;
+
+// The engine's own release ignores the lock our allocation takes, so without
+// this a slot could be handed out while the list is being changed
+utils::hook::detour DB_AssetPoolRelease_hook;
+void DB_AssetPoolRelease_stub(const XAssetType type, pool::AssetLink *slot) {
+  const std::unique_lock lock = pool::lock_asset_pools();
+  if (type == XAssetType::IMAGE && !pool::image_slots::give_back(slot)) {
+    return;
+  }
+  DB_AssetPoolRelease_hook.invoke(type, slot);
+}
+
+void hook_release() {
+  // movsxd r8, ecx and the start of lea rax, as on the dedicated server
+  constexpr std::array<uint8_t, 6> EXPECTED = {0x4C, 0x63, 0xC1,
+                                               0x48, 0x8D, 0x05};
+  void (*const release)(XAssetType, pool::AssetLink *) =
+      pool::DB_AssetPoolRelease.get();
+  if (std::memcmp(reinterpret_cast<const void *>(release), EXPECTED.data(),
+                  EXPECTED.size()) != 0) {
+    pool::image_slots::log(
+        "Not checking: the release function looks different");
+    return;
+  }
+  DB_AssetPoolRelease_hook.create(release, DB_AssetPoolRelease_stub);
+  release_hooked = true;
+  com::on_level_load(
+      [](const char *level) { check_image_slots("Loaded", level); });
+  com::on_level_unload(
+      [](const char *level) { check_image_slots("Unloading", level); });
+}
 } // namespace
 
 class component final : public generic_component {
@@ -466,6 +512,9 @@ public:
     DB_AssetPoolAlloc_hook.create(
         game::db::xasset::pool::DB_AssetPoolAlloc,
         game::db::xasset::pool::DB_AssetPoolAlloc_Impl);
+    if (game::is_client()) {
+      hook_release();
+    }
   }
 };
 } // namespace asset_limits

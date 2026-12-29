@@ -107,7 +107,8 @@ public:
     if (this->error_ == game::dw::bdLobbyErrorCode::BD_NO_ERROR) {
       buffer.write_uint32(static_cast<uint32_t>(this->objects_.size()));
       if (!this->objects_.empty()) {
-        buffer.write_uint32(static_cast<uint32_t>(this->objects_.size()));
+        buffer.write_uint32(this->total_.value_or(
+            static_cast<uint32_t>(this->objects_.size())));
 
         for (std::unique_ptr<bdTaskResult> &object : this->objects_) {
           object->serialize(&buffer);
@@ -123,6 +124,9 @@ public:
     return transaction_id;
   }
 
+  // How many there are, if the reply only has some of them
+  void set_total(const uint32_t total) { this->total_ = total; }
+
   template <typename T> void add(std::unique_ptr<T> &object) {
     static_assert(std::is_base_of_v<bdTaskResult, T>);
     this->objects_.emplace_back(std::move(object));
@@ -133,5 +137,6 @@ private:
   game::dw::bdLobbyErrorCode error_;
   remote_reply reply_;
   std::vector<std::unique_ptr<bdTaskResult>> objects_;
+  std::optional<uint32_t> total_;
 };
 } // namespace demonware

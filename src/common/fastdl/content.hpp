@@ -29,6 +29,8 @@ std::optional<std::vector<content_file>> read_manifest(std::string_view json);
 bool is_safe_name(std::string_view name);
 // Libraries are part of some mods, and run as code on the player's PC
 bool is_library(std::string_view name);
+// Whether Windows could run the file as code, whatever it's called
+bool has_program_code(const std::filesystem::path &file);
 // Whether a server shares this file. Everything the game needs from a player is
 // listed, so configs and scripts, which can hold passwords, stay private.
 bool is_shareable(std::string_view name);

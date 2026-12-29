@@ -220,9 +220,10 @@ void progress_ui::create_ui_thread() const {
     }
 
     thread_ready_ = true;
+    thread_ready_.notify_all();
 
     MSG msg{};
-    while (GetMessage(&msg, nullptr, 0, 0)) {
+    while (hwnd_ && GetMessage(&msg, nullptr, 0, 0)) {
       TranslateMessage(&msg);
       DispatchMessage(&msg);
     }
@@ -232,11 +233,13 @@ void progress_ui::create_ui_thread() const {
 }
 
 void progress_ui::destroy_ui_thread() const {
-  if (hwnd_) {
-    PostMessage(hwnd_, WM_CLOSE, 0, 0);
-  }
-
   if (ui_thread_.joinable()) {
+    // A window that is still being created would miss the message and never
+    // close
+    thread_ready_.wait(false);
+    if (hwnd_) {
+      PostMessage(hwnd_, WM_CLOSE, 0, 0);
+    }
     ui_thread_.join();
   }
 

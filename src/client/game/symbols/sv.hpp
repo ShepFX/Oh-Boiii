@@ -79,5 +79,12 @@ WEAK symbol<void(RestartMethod_t restartMethod)> SV_MapRestart{0x1421E9220,
 WEAK symbol<cmd::xcommandFunc_t> SV_MapRestart_f{0x1421E9400, 0x14052B640};
 WEAK symbol<cmd::xcommandFunc_t> SV_FastRestart_f{0x1421E8890, 0x14052A9C0};
 WEAK symbol<cmd::xcommandFunc_t> SV_MapRotate_f{0x1421E9410, 0x14052B650};
+
+WEAK symbol<MapSwitch> sv_mapSwitch{0x0, 0x14A036F00};
+WEAK symbol<void(const char *map, const char *gametype, int32_t lighting,
+                 bool preloadOnly)>
+    SV_MapSwitch_Load{0x0, 0x140528270};
+WEAK symbol<void()> SV_MapSwitch_Switch{0x0, 0x1405282E0};
+WEAK symbol<void(MapPreload preload)> SV_MapSwitch_MapSpawned{0x0, 0x140527C50};
 } // namespace sv
 } // namespace game

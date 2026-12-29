@@ -9,6 +9,8 @@
 
 #include <game/utils.hpp>
 
+#include <utils/guess_limiter.hpp>
+
 namespace rcon {
 namespace {
 game::EngineDependentDvar rcon_timeout;
@@ -50,17 +52,40 @@ void limit_reply(std::string &reply) {
   }
 }
 
+// Counts per IP address, as a new port for every guess costs nothing
+bool is_right_password(const game::net::netadr_t &sender,
+                       const std::string_view given) {
+  static utils::guess_limiter limiter;
+  static utils::guess_limiter::clock::time_point next_log{};
+
+  // Without a password rcon is off. An empty one must never match
+  const std::string_view password = game::get_rcon_password().value_or("");
+  const auto now = utils::guess_limiter::clock::now();
+  if (password.empty() || !limiter.may_try(sender.addr, now)) {
+    return false;
+  }
+  if (given == password) {
+    return true;
+  }
+
+  limiter.add_wrong(sender.addr, now);
+  if (now >= next_log) {
+    next_log = now + 5s;
+    printf("[ Rcon ] Wrong password from %s\n", sender.toString().c_str());
+  }
+  return false;
+}
+
 std::optional<std::string>
-get_and_validate_rcon_command(const std::string &data) {
+get_and_validate_rcon_command(const game::net::netadr_t &sender,
+                              const std::string &data) {
   const command::params params{data};
 
   if (params.size() <= 1) {
     return std::nullopt;
   }
 
-  // Without a password rcon is off. An empty one must never match
-  const std::string_view password = game::get_rcon_password().value_or("");
-  if (password.empty() || params[0] != password) {
+  if (!is_right_password(sender, params[0])) {
     return std::nullopt;
   }
 
@@ -75,7 +100,7 @@ get_and_validate_rcon_command(const std::string &data) {
 
 void rcon_executer(const game::net::netadr_t &target, const std::string &data) {
   const std::optional<std::string> command =
-      get_and_validate_rcon_command(data);
+      get_and_validate_rcon_command(target, data);
   if (!command) {
     return;
   }
