@@ -49,9 +49,7 @@ function draw_ghost(localClientNum)
 	// The game connects again after a map restart
 	level notify("draw_free_run_ghost");
 	level endon("draw_free_run_ghost");
-	if (isdefined(level.free_run_ghost))
-		level.free_run_ghost Delete();
-	level.free_run_ghost = undefined;
+	delete_ghost();
 
 	while (true)
 	{
@@ -59,9 +57,7 @@ function draw_ghost(localClientNum)
 		move = FreeRunGhostMove();
 		if (move < 0)
 		{
-			if (isdefined(level.free_run_ghost))
-				level.free_run_ghost Delete();
-			level.free_run_ghost = undefined;
+			delete_ghost();
 			continue;
 		}
 
@@ -92,9 +88,11 @@ function spawn_ghost(localClientNum, origin)
 
 	mode = CurrentSessionMode();
 	character = player GetCharacterBodyType();
-	body = GetCharacterBodyModel(character, GetEquippedBodyIndexForHero(localClientNum, mode, character), mode);
-	if (!isdefined(body))
-		body = GetCharacterBodyModel(character, 0, mode);
+	body_index = GetEquippedBodyIndexForHero(localClientNum, mode, character);
+	helmet_index = GetEquippedHelmetIndexForHero(localClientNum, mode, character);
+	body = GetCharacterBodyModel(character, body_index, mode);
+	helmet = GetCharacterHelmetModel(character, helmet_index, mode);
+	head = GetCharacterHeadModel(GetEquippedHeadIndexForHero(localClientNum, mode), mode);
 	if (!isdefined(body))
 		return undefined;
 
@@ -102,19 +100,46 @@ function spawn_ghost(localClientNum, origin)
 	if (!isdefined(ghost))
 		return undefined;
 
+	ghost.models = [];
 	ghost SetHighDetail(1);
 	ghost SetModel(body);
-	helmet = GetCharacterHelmetModel(character, GetEquippedHelmetIndexForHero(localClientNum, mode, character), mode);
+	ghost add_model(body);
 	if (isdefined(helmet))
+	{
 		ghost Attach(helmet, "");
-	head = GetCharacterHeadModel(GetEquippedHeadIndexForHero(localClientNum, mode), mode);
-	if (isdefined(head))
+		ghost add_model(helmet);
+	}
+	// It's an empty model for those who have none
+	if (isdefined(head) && head != "tag_origin")
+	{
 		ghost Attach(head, "");
+		ghost add_model(head);
+	}
+	helmet_options = GetCharacterHelmetRenderOptions(character, helmet_index, 0, 0, 0);
+	ghost SetBodyRenderOptions(GetCharacterModeRenderOptions(mode), GetCharacterBodyRenderOptions(character, body_index, 0, 0, 0), helmet_options, helmet_options);
 	ghost NotSolid();
 	ghost UseAnimTree(#animtree);
 	ghost.is_see_through = false;
 	ghost.is_shown = true;
 	return ghost;
+}
+
+// The player's own body and head aren't on the screen, so the game may not have them ready
+function add_model(model)
+{
+	self.models[self.models.size] = model;
+	ForceStreamXModel(model, 8, -1);
+}
+
+function delete_ghost()
+{
+	if (isdefined(level.free_run_ghost))
+	{
+		foreach (model in level.free_run_ghost.models)
+			StopForceStreamingXModel(model);
+		level.free_run_ghost Delete();
+	}
+	level.free_run_ghost = undefined;
 }
 
 function make_see_through(localClientNum)
