@@ -386,17 +386,16 @@ func (s *service) lookUpPlayer(from netip.AddrPort, payload string, now time.Tim
 	}
 	request, idText := fields[1], strconv.FormatUint(id, 10)
 	player, online := s.online(id, now)
-	// Builds that know about proof warn before joining a player without it.
-	// Older ones would join without a word, so to them the party is closed.
-	warns := knowsProof(fields, 3)
+	// Older builds only know version 1. They can still join everyone, but don't
+	// warn about a player without a proof.
 	version := unprovenVersion
-	if player.proven && warns {
+	if player.proven && knowsProof(fields, 3) {
 		version = provenVersion
 	}
 	switch {
 	case !online:
 		s.reply(from, "friendOffline", unprovenVersion, request, idText)
-	case player.nonce == "" || (!player.proven && !warns):
+	case player.nonce == "":
 		s.reply(from, "friendOnline", version, request, idText)
 	default:
 		s.reply(from, "friendOpen", version, request, idText, player.nonce)

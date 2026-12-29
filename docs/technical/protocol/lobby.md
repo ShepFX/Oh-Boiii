@@ -225,8 +225,8 @@ friendLookup 1 <request id> <friend code> proof
   with `friendOpen`, `friendOnline` or `friendOffline`.
 - **Proven friends**: the client sends `proof` to private masters. Their
   `friendOpen`, `friendOnline` and `friendPresence` then start with version 2
-  instead of 1 if the friend code is proven. Without `proof`, a private master
-  says that the party of a friend who isn't proven is closed.
+  instead of 1 if the friend code is proven. Without `proof`, they are always
+  version 1.
 - **Client handling**: asks the player before joining a friend who isn't proven,
   as joining shows them the player's address. Version 2 from a shared master is
   ignored. If a private master says a friend is proven, a party that isn't is

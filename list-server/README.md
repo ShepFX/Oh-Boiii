@@ -118,8 +118,7 @@ A client that ends `friendLookup` with `proof` knows the difference: replies
 about a proven player start with version 2 instead of 1, and it asks its player
 before joining anyone else. It sends `friendAsk 2` for a proven host, which is
 only passed on while that host is proven, and answered with version 2 too. Older
-clients would join without asking, so to them a party is closed unless its host
-is proven.
+clients get version 1 for everyone, and join without asking.
 
 The challenge doesn't say which list server it is from. Someone who runs another
 one that a player added can pass on a challenge and use the answer here.
