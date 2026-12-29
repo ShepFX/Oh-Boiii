@@ -74,6 +74,10 @@ function draw_ghost(localClientNum)
 
 		ghost.origin = origin;
 		ghost.angles = (0, FreeRunGhostYaw(), 0);
+		if (!(ghost HasDObj(localClientNum)))
+			continue;	// Can't be animated yet
+		if (!ghost.is_see_through)
+			ghost make_see_through(localClientNum);
 		ghost play_movement(level.free_run_ghost_anims[move]);
 		ghost show_from_afar(Distance(origin + GHOST_CENTER, GetLocalClientEyePos(localClientNum)) > GHOST_NEAR);
 	}
@@ -102,10 +106,16 @@ function spawn_ghost(localClientNum, origin)
 		ghost Attach(helmet, "");
 	ghost NotSolid();
 	ghost UseAnimTree(#animtree);
-	ghost duplicate_render::update_dr_flag(localClientNum, "clone_ally_on", 1);
-	ghost thread gadget_clone_render::transition_shader(localClientNum);
+	ghost.is_see_through = false;
 	ghost.is_shown = true;
 	return ghost;
+}
+
+function make_see_through(localClientNum)
+{
+	self.is_see_through = true;
+	self duplicate_render::update_dr_flag(localClientNum, "clone_ally_on", 1);
+	self thread gadget_clone_render::transition_shader(localClientNum);
 }
 
 function play_movement(animation)
