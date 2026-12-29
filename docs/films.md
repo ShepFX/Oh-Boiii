@@ -28,8 +28,12 @@ each match, named after the date, time, map and mode:
 - While a match runs, its film ends in `.demo.part`. If the server crashes, that
   film is lost, and the leftover is removed at the next start.
 - A film stops growing at 20 MB, even if the match goes on. That's the game's
-  own limit, `demo_filesizelimit`.
+  own limit, `demo_filesizelimit`. A 25-minute Zombies match with one player
+  took 3 MB.
 - Old films aren't deleted, so clear the folder now and then.
+
+Only Multiplayer and Zombies matches are recorded. The game doesn't record
+Campaign or Dead Ops Arcade servers, even with the setting on.
 
 A film holds the name and player ID of everyone in the match, along with the
 server's public settings. Keep that in mind before you share one.

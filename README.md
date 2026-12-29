@@ -215,7 +215,7 @@ that off.
 ### Films of your matches
 
 With `set demo_enabled 1` in its config, the server saves a Theater film of each
-match. See [Films](docs/films.md).
+Multiplayer or Zombies match. See [Films](docs/films.md).
 
 ### Server lists
 
