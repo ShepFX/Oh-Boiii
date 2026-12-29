@@ -1,5 +1,6 @@
 -- COD Points were only sold for real money, so nothing here can sell them. Hide every "Purchase COD Points" prompt,
--- button and store tab. Points a player already has can still be spent.
+-- button and store tab, and Liquid Divinium's, which costs COD Points. Points a player already has can still be spent
+-- on everything else.
 
 if not CoD.Menu or not DataSourceHelpers or type(OpenCodPointsStore) ~= "function" then
   return
@@ -27,11 +28,16 @@ CoD.Menu.UpdateButtonShownState = function(element, menu, controller, button)
 end
 
 -- "You can't afford this" popups build their buttons with ListSetup each time they open
+local PURCHASE_BUTTONS = {
+  MPUI_PURCHASE_CODPOINTS_CAPS = true,
+  MENU_TRADE_FOR_DIVINIUM_CAPS = true,
+}
+
 local function withoutPurchaseButton(items)
   local kept = {}
   local wasSelected = false
   for _, item in ipairs(items) do
-    if item.models and item.models.displayText == "MPUI_PURCHASE_CODPOINTS_CAPS" then
+    if item.models and PURCHASE_BUTTONS[item.models.displayText] then
       wasSelected = wasSelected or (item.properties and item.properties.selectIndex)
     else
       table.insert(kept, item)
@@ -61,4 +67,23 @@ if Engine.GetStoreCategories then
     end
     return categories
   end
+end
+
+if Engine.GetCurrentMap() ~= "core_frontend" then
+  return
+end
+
+require("ui.uieditor.menus.ZM.MegaChewFactory")
+
+-- "Buy Liquid Divinium" in Dr. Monty's Factory, and the key that opens the same popup
+local createFactory = LUI.createMenu.MegaChewFactory
+LUI.createMenu.MegaChewFactory = function(controller)
+  local menu = createFactory(controller)
+  local buyButton = menu.MegaChewFactoryBuyDivinium0
+  if buyButton then
+    buyButton:setAlpha(0)
+    buyButton.clickButton:setHandleMouse(false)
+    menu.buttonFunctions[Enum.LUIButton.LUI_KEY_XBY_PSTRIANGLE] = function() end
+  end
+  return menu
 end
