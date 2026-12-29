@@ -869,9 +869,12 @@ void handle_connect_query_response(const bool success,
   if (!base_uri.empty()) {
     content.base_urls.push_back(base_uri);
   }
+  if (network::is_ip_address(target)) {
+    content.address = fastdl::make_ipv4(target.ipv4.a, target.ipv4.b,
+                                        target.ipv4.c, target.ipv4.d);
+  }
   const int32_t fastdl_port = atoi(info.get("fastdl_port").data());
-  if (fastdl_port > 0 && fastdl_port <= 0xFFFF &&
-      network::is_ip_address(target)) {
+  if (fastdl_port > 0 && fastdl_port <= 0xFFFF && content.address) {
     content.base_urls.push_back(
         std::format("http://{}.{}.{}.{}:{}", target.ipv4.a, target.ipv4.b,
                     target.ipv4.c, target.ipv4.d, fastdl_port));
