@@ -110,7 +110,8 @@ void rebuild_list() {
 } // namespace
 
 void log(const std::string &text) {
-  // Kept over a restart, as that's often what follows the damage
+  // Kept over a restart, as that's often what follows the damage. Not printed:
+  // the game's console can't be used yet when the client is setting up
   static uint32_t lines = 0;
   if (++lines > MAX_LINES_LOGGED) {
     return;
@@ -124,7 +125,6 @@ void log(const std::string &text) {
   const bool append =
       std::filesystem::file_size(LOG_FILE, error) < MAX_LOG_SIZE && !error;
   utils::io::write_file(LOG_FILE, line, append);
-  printf("[ Images ] %s\n", text.c_str());
 }
 
 void track() {
