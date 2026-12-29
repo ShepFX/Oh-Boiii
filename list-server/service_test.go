@@ -337,9 +337,9 @@ func TestProvenPlayer(t *testing.T) {
 	p := newPlayer(t)
 	id := playerID(p.public)
 	challenge := h.challengeOf(host, p, nonce)
-	// Older builds can join either way
+	// Until then, only a build that warns hears about the party
 	h.expectLookup(id, " proof", fmt.Sprintf("friendOpen 1 aaaaaaaa %d %s", id, nonce))
-	h.expectLookup(id, "", fmt.Sprintf("friendOpen 1 aaaaaaaa %d %s", id, nonce))
+	h.expectLookup(id, "", fmt.Sprintf("friendOnline 1 aaaaaaaa %d", id))
 	h.expect(h.packet(guest, fmt.Sprintf("friendAsk 2 aaaaaaaa %d 7 c0de 5169", id)))
 
 	h.prove(host, id, p, challenge)
