@@ -17,6 +17,7 @@ lobby_server::lobby_server(std::string name) : tcp_server(std::move(name)) {
   this->register_service<bdDML>();
   this->register_service<bdEventLog>();
   this->register_service<bdGroup>();
+  this->register_service<bdTags>();
   this->register_service<bdTeams>();
   this->register_service<bdStats>();
   this->register_service<bdStats2>();
@@ -29,7 +30,7 @@ lobby_server::lobby_server(std::string name) : tcp_server(std::move(name)) {
   this->register_service<bdFacebook>();
   this->register_service<bdUNK63>();
   this->register_service<bdUNK<55>>();
-  this->register_service<bdUNK<58>>();
+  this->register_service<bdPooledStorage>();
   this->register_service<bdUserGroups>();
   this->register_service<bdMarketplace>();
   this->register_service<bdLeague>();

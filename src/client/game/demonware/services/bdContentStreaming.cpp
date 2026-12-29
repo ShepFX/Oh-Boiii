@@ -1,11 +1,24 @@
 #include <std_include.hpp>
 
 #include "bdContentStreaming.hpp"
+#include "bdPooledStorage.hpp"
 
 namespace demonware {
 bdContentStreaming::bdContentStreaming() : service(50, "bdContentStreaming") {
+  this->register_task(1, &bdContentStreaming::get_film_details);
   this->register_task(2, &bdContentStreaming::unk2);
   this->register_task(3, &bdContentStreaming::list_all_publisher_files);
+  this->register_task(9, &bdContentStreaming::get_film_download);
+}
+
+void bdContentStreaming::get_film_details(service_server *server,
+                                          byte_buffer *buffer) const {
+  bdPooledStorage::send_details(server, this->task_id(), buffer);
+}
+
+void bdContentStreaming::get_film_download(service_server *server,
+                                           byte_buffer *buffer) const {
+  bdPooledStorage::send_download(server, this->task_id(), buffer);
 }
 
 void bdContentStreaming::unk2(service_server *server,

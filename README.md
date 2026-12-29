@@ -212,6 +212,11 @@ that off.
   and a scrambled ID for their PC. Servers ask players for that ID by default,
   so read [Bans](docs/hardware-bans.md) for what it means for you and them.
 
+### Films of your matches
+
+With `set demo_enabled 1` in its config, the server saves a Theater film of each
+Multiplayer or Zombies match. See [Films](docs/films.md).
+
 ### Server lists
 
 Servers show up in the browser through public lists: Oh-Boiii's own, and the
@@ -471,8 +476,9 @@ The newest work is on the `own-client` branch. Each release has a tag, such as
 Oh-Boiii is a fork of [boiii-free](https://github.com/Ezz-lol/boiii-free), and
 most of the code is the work of its developers and contributors, whose commits
 are in this repository's history. The Workshop downloader is by
-[Likeicareaboutit](https://github.com/Likeicareaboutit). It's under the
-[GPL-3.0 license](LICENSE), like the original.
+[Likeicareaboutit](https://github.com/Likeicareaboutit). Watching films in
+Theater builds on the work of [Viktor_SMI](https://github.com/ViktorSMI). It's
+under the [GPL-3.0 license](LICENSE), like the original.
 
 It also uses [AMD FSR 1](src/client/component/fsr/shaders/fsr1.hlsl) under the
 MIT license, and the Barlow Condensed and Noto fonts under the
