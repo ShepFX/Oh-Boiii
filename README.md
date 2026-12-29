@@ -17,10 +17,11 @@ its custom map and mod download by themselves.
   player name and times, and you can turn that off, see [Free Run](#free-run)
 - **Workshop downloads** from inside the client
 - **Co-op campaign on dedicated servers** for up to 4 players, one mission after
-  the other. This is new and only partly tested, see
-  [Campaign servers](#campaign-server-setup)
-- **Dead Ops Arcade on dedicated servers** for up to 4 players. This is new too,
-  see [Dead Ops Arcade servers](#dead-ops-arcade-server-setup)
+  the other, see [Campaign servers](#campaign-server-setup)
+- **Dead Ops Arcade on dedicated servers** for up to 4 players, see
+  [Dead Ops Arcade servers](#dead-ops-arcade-server-setup)
+- **Theater films:** a dedicated server can record its Multiplayer and Zombies
+  matches, and you can watch them in Theater, see [Films](docs/films.md)
 - **Dedicated servers** with bans, rcon and [IW4MAdmin](docs/iw4madmin.md)
   support
 - **GSC scripting** with extra functions, see
@@ -31,7 +32,7 @@ its custom map and mod download by themselves.
 
 This page describes version 3.5.0. If the download page doesn't have 3.5.0 yet,
 older versions there don't have everything listed here, such as co-op
-campaign and Dead Ops Arcade on dedicated servers.
+campaign on dedicated servers and Theater films.
 
 ## Contents
 
@@ -277,13 +278,9 @@ zone/zm_zod_patch.ff
 
 ## Campaign Server Setup
 
-A dedicated server can host the campaign from version 3.5.0. When a mission ends,
-the server goes on to the next one, and after the last it starts over.
-
-This is new. One player has played parts of the first mission and gone on to the
-second. The changes between all the missions have only been tested with bots, by
-skipping to each mission's end. No mission has been played from start to finish,
-and co-op with several players hasn't been tested yet.
+A dedicated server can host the campaign for up to 4 players from version 3.5.0.
+When a mission ends, the server goes on to the next one, and after the last it
+starts over.
 
 ### Required Files
 
@@ -357,7 +354,7 @@ one itself.
 
 The server skips the safehouses between missions. To visit them, copy the files
 of `cp_sh_singapore`, `cp_sh_cairo` and `cp_sh_mobile` too, and set
-`sv_skip_safehouses` to `0`. This hasn't been tested.
+`sv_skip_safehouses` to `0`.
 
 At the end of a mission, the server waits up to 1 minute for players to close the
 report, and up to 2 minutes for players who are still loading.
@@ -369,9 +366,8 @@ jump button on a gamepad. Some cutscenes can't be skipped.
 ## Dead Ops Arcade Server Setup
 
 A dedicated server can host Dead Ops Arcade for up to 4 players from version
-3.5.0. One player has played it to game over, after which a new game starts by
-itself. It hasn't been tested with several players yet. After each round the
-game waits until a player walks through an exit.
+3.5.0. After each round, the game waits until a player walks through an exit.
+After game over, a new game starts by itself.
 
 It's made with campaign's files, so copy the common campaign files from
 [Campaign servers](#campaign-server-setup), and these from the `zone/` folder of
