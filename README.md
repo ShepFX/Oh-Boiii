@@ -10,11 +10,14 @@ its custom map and mod download by themselves.
 - **Server browser** with search, sorting, filters, favorites, map pictures and
   a LAN tab
 - **FSR upscaling** for more FPS, see [Graphics](#graphics)
+- **Low Input Lag** for quicker aiming, see [Graphics](#graphics)
 - **Original progression:** you earn levels, unlocks and GobbleGums by playing,
   as in the original game
 - **Multiplayer and zombies**, with custom maps and mods
 - **Free Run leaderboards** for everyone who plays Oh-Boiii. They show your
   player name and times, and you can turn that off, see [Free Run](#free-run)
+- **Free Run ghosts:** race a see-through runner that replays your best run or
+  the fastest player's, see [Free Run](#free-run)
 - **Workshop downloads** from inside the client
 - **Co-op campaign on dedicated servers** for up to 4 players, one mission after
   the other, see [Campaign servers](#campaign-server-setup)
@@ -30,9 +33,9 @@ its custom map and mod download by themselves.
 **[Download](https://github.com/ShepFX/Oh-Boiii/releases/latest)** ·
 **[Get help or report a bug](https://github.com/ShepFX/Oh-Boiii/issues)**
 
-This page describes version 3.5.0. If the download page doesn't have 3.5.0 yet,
-older versions there don't have everything listed here, such as co-op
-campaign on dedicated servers and Theater films.
+This page describes version 3.6.0. If the download page doesn't have 3.6.0 yet,
+older versions there don't have everything listed here, such as Free Run ghosts
+and Low Input Lag.
 
 ## Contents
 
@@ -478,7 +481,7 @@ build.bat
 The result is `build/bin/x64/Release/oh-boiii.exe`.
 
 The newest work is on the `own-client` branch. Each release has a tag, such as
-`v3.5.0`, so use `git checkout v3.5.0` before you build to get that version.
+`v3.6.0`, so use `git checkout v3.6.0` before you build to get that version.
 
 ## Credits and license
 

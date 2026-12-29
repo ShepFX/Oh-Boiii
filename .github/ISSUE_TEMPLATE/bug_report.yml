@@ -25,7 +25,7 @@ body:
     attributes:
       label: Oh-Boiii Version
       description: "What version of Oh-Boiii are you reporting this bug for?"
-      placeholder: "3.5.0"
+      placeholder: "3.6.0"
     validations:
       required: true
   - type: dropdown
