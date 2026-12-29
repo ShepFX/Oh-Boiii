@@ -970,7 +970,7 @@ void emit_expression(emitter_state &s, const ast_ptr &node,
       int32_t false_label = s.new_label();
       int32_t end_label = s.new_label();
       emit_expression(s, node->children[0]); // condition
-      s.emit_jump(Opcode::JumpOnFalseExpr, false_label, node->line);
+      s.emit_jump(Opcode::JumpOnFalse, false_label, node->line);
       emit_expression(s, node->children[1]); // true value
       s.emit_jump(Opcode::Jump, end_label, node->line);
       s.set_label(false_label);
