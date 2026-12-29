@@ -71,6 +71,13 @@ utils::hook::detour db_find_x_asset_header_hook;
 
 static utils::memory::allocator allocator;
 
+// The game's client side starts later than its server side, and may still run
+// scripts when the server side is gone. So its scripts have their own memory
+static std::unique_ptr<utils::memory::allocator> loaded_client_memory =
+    std::make_unique<utils::memory::allocator>();
+static std::unique_ptr<utils::memory::allocator> running_client_memory =
+    std::make_unique<utils::memory::allocator>();
+
 static loadedScriptMap_t loaded_scripts;
 static loadedRawFileMap_t loaded_rawfiles;
 static scriptHashNameMap_t script_hash_names;
@@ -467,10 +474,12 @@ void load_script(const std::string &name, const std::string &data) {
       return;
     }
 
-    ScriptParseTree *parse_tree = allocator.allocate<ScriptParseTree>();
-    parse_tree->name = allocator.duplicate_string(name);
+    utils::memory::allocator &memory =
+        is_csc ? *loaded_client_memory : allocator;
+    ScriptParseTree *parse_tree = memory.allocate<ScriptParseTree>();
+    parse_tree->name = memory.duplicate_string(name);
     parse_tree->buffer =
-        reinterpret_cast<GSC_OBJ *>(allocator.duplicate_string(data));
+        reinterpret_cast<GSC_OBJ *>(memory.duplicate_string(data));
     parse_tree->len = data.length();
 
     while (loaded_scripts.try_emplace_l(
@@ -687,7 +696,11 @@ void execute_queued_script(const queued_script &script) {
   if (obj != nullptr) {
     script_sources.modify_if(script.name,
                              [&](scriptSourceMap_t::value_type &v) {
-                               char *src = v.second.data();
+                               char *src =
+                                   script.inst == SCRIPTINSTANCE_CLIENT
+                                       ? running_client_memory
+                                             ->duplicate_string(v.second)
+                                       : v.second.data();
                                obj->debugInfo.source = src;
                                obj->debugInfo.gdb = nullptr;
                                obj->debugInfo.sourceLen = v.second.size();
@@ -1281,6 +1294,7 @@ void clear_script_memory() {
   pending_detours.access(
       [](auto &pending_detours) { pending_detours.clear(); });
   allocator.clear();
+  loaded_client_memory->clear();
 }
 
 // Adds the debug info of our scripts to the game's archive. Servers can share a
@@ -1384,24 +1398,57 @@ void begin_load_scripts_stub(scriptInstance_t inst, int32_t user) {
   scr::Scr_BeginLoadScripts(inst, user);
 
   if (!com::Com_IsInGame() || com::Com_IsRunningUILevel()) {
+    std::scoped_lock lock(script_load_mutex);
+    execution_queue.clear();
     return;
   }
 
   {
     std::scoped_lock lock(script_load_mutex);
     execution_queue.clear();
+    loaded_client_memory->clear();
     load_scripts();
     rebuild_script_gdb();
   }
 
   for (const queued_script &script : execution_queue) {
-    execute_queued_script(script);
+    if (script.inst == SCRIPTINSTANCE_SERVER) {
+      execute_queued_script(script);
+    }
   }
 
   std::scoped_lock lock(script_load_mutex);
   if (!pending_detours.access<bool>(
           [](auto &pending_detours) { return pending_detours.empty(); })) {
     apply_pending_detours();
+  }
+}
+
+utils::hook::detour Scr_BeginLoadScripts_hook;
+
+// Runs the client scripts of a match that this game hosts, once the client side
+// can take them
+void Scr_BeginLoadScripts_Client(const scriptInstance_t inst,
+                                 const int32_t user) {
+  Scr_BeginLoadScripts_hook.invoke<void>(inst, user);
+  if (inst != SCRIPTINSTANCE_CLIENT) {
+    return;
+  }
+
+  std::vector<queued_script> client_scripts;
+  {
+    std::scoped_lock lock(script_load_mutex);
+    std::ranges::copy_if(execution_queue, std::back_inserter(client_scripts),
+                         [](const queued_script &script) {
+                           return script.inst == SCRIPTINSTANCE_CLIENT;
+                         });
+    if (!loaded_client_memory->empty()) {
+      running_client_memory->clear();
+      std::swap(running_client_memory, loaded_client_memory);
+    }
+  }
+  for (const queued_script &script : client_scripts) {
+    execute_queued_script(script);
   }
 }
 
@@ -1634,6 +1681,11 @@ struct component final : generic_component {
     // Load our custom/overriding scripts
     utils::hook::call(select(0x141AA255F, 0x1402D81FF),
                       begin_load_scripts_stub);
+
+    if (is_client()) {
+      Scr_BeginLoadScripts_hook.create(scr::Scr_BeginLoadScripts,
+                                       Scr_BeginLoadScripts_Client);
+    }
 
     // Force GSC checksums to be valid
     CG_TestServerScriptChecksum_hook.create(
