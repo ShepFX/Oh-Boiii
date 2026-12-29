@@ -136,12 +136,20 @@ you finish a run, and only your best one is kept.
 **What is sent and shown:** everyone can see your player name, the time, the
 penalties and the date. The server also stores a code made from your player ID,
 which tells players with the same name apart, but not the ID or your IP address.
-It stores nothing else about you or your PC.
+It stores nothing else about you or your PC, apart from the ghost below.
 
 **To turn it off:** in the Multiplayer menu, open **OH-BOIII SETTINGS**, go to
 the **Game** tab and set **Free Run Leaderboard** to Disabled. Nothing about your
 runs is sent from then on, and you can still look at the leaderboards. Times you
 already sent stay on them.
+
+**Ghosts:** you can race a see-through runner that replays an earlier run. Set
+**Free Run Ghost**, in the same **Game** tab, to **Your Best**, **Fastest
+Player** or **Disabled**. Only you see the ghost, and it can't touch you. Your
+own best runs are kept in `boiii_players/user/free_run`. When a time goes to the
+leaderboard, its run can go along, so others can race it: where you were, which
+way you looked and how you moved. The server only keeps the fastest run of each
+course. With **Free Run Leaderboard** off, your runs stay on your PC.
 
 A run counts if the game is unchanged: no cheats, mods or custom scripts, and
 settings such as `timescale`, `g_speed` and `bg_gravity` at their defaults from

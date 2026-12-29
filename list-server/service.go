@@ -72,12 +72,14 @@ type service struct {
 	players map[uint64]presence
 	asks    map[string]ask
 	scores  *scoreBook
+	ghosts  ghostShelf
 
 	packets  *limiter
 	listings *limiter
 	invites  *limiter
 	asking   *limiter
 	scoring  *limiter
+	ghosting *limiter
 	proving  *limiter
 }
 
@@ -102,6 +104,8 @@ func newService(send func(netip.AddrPort, []byte), log *slog.Logger) *service {
 		// The host checks a signature for these.
 		asking:  newLimiter(5, 60),
 		scoring: newLimiter(5, 60),
+		// A ghost takes one packet for each of its parts
+		ghosting: newLimiter(20, 100),
 		// Checking a signature is the only slow thing the server does itself
 		proving: newLimiter(0.2, 10),
 	}
@@ -138,6 +142,8 @@ func (s *service) handle(from netip.AddrPort, packet []byte, now time.Time) {
 		s.invitePlayer(from, payload, now)
 	case "scorehello", "scoretop", "scoreplayers", "scorestart", "scoresubmit":
 		s.handleScores(from, command, payload, now)
+	case "ghostget", "ghostoffer", "ghostpart":
+		s.handleGhosts(from, command, payload, now)
 	}
 }
 
@@ -446,6 +452,8 @@ func (s *service) expire(now time.Time) {
 			delete(s.asks, id)
 		}
 	}
+	s.ghosts.expire(now)
+	s.ghosting.expire(now)
 	s.packets.expire(now)
 	s.listings.expire(now)
 	s.invites.expire(now)

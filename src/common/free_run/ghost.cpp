@@ -11,7 +11,6 @@ namespace free_run {
 namespace {
 constexpr std::string_view FILE_START = "OBG1";
 constexpr size_t MAX_UNPACKED = 4 * 1024 * 1024;
-constexpr size_t MAX_ANIMATION_NAME = 64;
 constexpr int32_t MAX_TIME = 6 * 60 * 60 * 1000;
 constexpr float POSITION_STEPS = 8.0f; // Per unit, about 3 mm
 constexpr float ANGLE_STEPS = 65536.0f / 360.0f;
@@ -32,10 +31,6 @@ public:
   void difference(const int64_t value) {
     number((static_cast<uint64_t>(value) << 1) ^
            static_cast<uint64_t>(value >> 63));
-  }
-  void text(const std::string_view value) {
-    number(value.size());
-    data_ += value;
   }
   const std::string &data() const { return data_; }
 
@@ -70,16 +65,6 @@ public:
   int64_t difference() {
     const uint64_t value = number(std::numeric_limits<uint32_t>::max());
     return static_cast<int64_t>(value >> 1) ^ -static_cast<int64_t>(value & 1);
-  }
-  std::string_view text(const size_t max) {
-    const size_t size = number(max);
-    if (size > left_.size()) {
-      failed_ = true;
-      return {};
-    }
-    const std::string_view value = left_.substr(0, size);
-    left_.remove_prefix(size);
-    return value;
   }
   void fail() { failed_ = true; }
   bool failed() const { return failed_; }
@@ -122,16 +107,6 @@ void for_each_axis(Frames &frames, const F &visit) {
   }
 }
 
-bool is_animation_name(const std::string_view name) {
-  return !name.empty() && name.size() < MAX_ANIMATION_NAME &&
-         std::ranges::all_of(
-             name,
-             [](const char c) {
-               return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-                      c == '_';
-             });
-}
-
 float distance(const ghost_frame &a, const ghost_frame &b) {
   return std::hypot(a.origin[0] - b.origin[0], a.origin[1] - b.origin[1],
                     a.origin[2] - b.origin[2]);
@@ -170,17 +145,8 @@ std::string pack_ghost(const ghost &ghost) {
     }
   }
 
-  out.number(ghost.animations.size());
-  for (const std::string &name : ghost.animations) {
-    out.text(name);
-  }
-  out.number(ghost.changes.size());
-  last_time = 0;
-  for (const ghost_change &change : ghost.changes) {
-    out.number(change.time - last_time);
-    out.number(static_cast<uint64_t>(change.part));
-    out.number(change.animation);
-    last_time = change.time;
+  for (const ghost_frame &frame : ghost.frames) {
+    out.number(static_cast<uint64_t>(frame.move));
   }
 
   uLongf size = compressBound(static_cast<uLong>(out.data().size()));
@@ -247,27 +213,9 @@ std::optional<ghost> unpack_ghost(std::string_view file) {
     }
   }
 
-  ghost.animations.resize(in.number(MAX_GHOST_ANIMATIONS));
-  for (std::string &name : ghost.animations) {
-    name = in.text(MAX_ANIMATION_NAME);
-    if (!is_animation_name(name)) {
-      return std::nullopt;
-    }
-  }
-  ghost.changes.resize(in.number(MAX_GHOST_CHANGES));
-  last_time = 0;
-  for (ghost_change &change : ghost.changes) {
-    last_time += static_cast<int64_t>(in.number(MAX_TIME));
-    const uint64_t part =
-        in.number(static_cast<uint64_t>(body_part::count) - 1);
-    const uint64_t animation = in.number(MAX_GHOST_ANIMATIONS);
-    if (in.failed() || last_time > MAX_TIME ||
-        animation >= ghost.animations.size()) {
-      return std::nullopt;
-    }
-    change = {.time = static_cast<int32_t>(last_time),
-              .part = static_cast<body_part>(part),
-              .animation = static_cast<uint16_t>(animation)};
+  for (ghost_frame &frame : ghost.frames) {
+    frame.move = static_cast<movement>(
+        in.number(static_cast<uint64_t>(movement::count) - 1));
   }
 
   if (!in.done() || ghost.result.board == 0 || ghost.result.time == 0 ||
@@ -294,7 +242,7 @@ std::optional<ghost_frame> get_ghost_frame(const ghost &ghost,
   }
   const float share = static_cast<float>(time - from.time) /
                       static_cast<float>(next->time - from.time);
-  ghost_frame result{.time = time};
+  ghost_frame result{.time = time, .move = from.move};
   for (size_t axis = 0; axis < 3; ++axis) {
     result.origin[axis] =
         std::lerp(from.origin[axis], next->origin[axis], share);
@@ -304,20 +252,7 @@ std::optional<ghost_frame> get_ghost_frame(const ghost &ghost,
   return result;
 }
 
-const ghost_change *get_ghost_change(const ghost &ghost, const body_part part,
-                                     const int32_t time) {
-  auto change =
-      std::ranges::upper_bound(ghost.changes, time, {}, &ghost_change::time);
-  while (change != ghost.changes.begin()) {
-    --change;
-    if (change->part == part) {
-      return &*change;
-    }
-  }
-  return nullptr;
-}
-
-void ghost_recorder::add_frame(const ghost_frame &frame) {
+void ghost_recorder::add(const ghost_frame &frame) {
   if (frame.time < 0 ||
       (!ghost_.frames.empty() && frame.time <= ghost_.frames.back().time)) {
     return;
@@ -329,34 +264,34 @@ void ghost_recorder::add_frame(const ghost_frame &frame) {
   ghost_.frames.push_back(frame);
 }
 
-void ghost_recorder::add_animation(const int32_t time, const body_part part,
-                                   const std::string &name) {
-  if (!is_animation_name(name) || time < 0 ||
-      (!ghost_.changes.empty() && time < ghost_.changes.back().time)) {
-    return;
-  }
-  auto known = std::ranges::find(ghost_.animations, name);
-  if (known == ghost_.animations.end()) {
-    if (ghost_.animations.size() >= MAX_GHOST_ANIMATIONS) {
-      return;
-    }
-    known = ghost_.animations.insert(known, name);
-  }
-  if (ghost_.changes.size() >= MAX_GHOST_CHANGES) {
-    too_long_ = true;
-    return;
-  }
-  ghost_.changes.push_back(
-      {.time = time,
-       .part = part,
-       .animation = static_cast<uint16_t>(known - ghost_.animations.begin())});
-}
-
 std::optional<ghost> ghost_recorder::finish(const run &result) {
   ghost ghost = std::move(ghost_);
   const bool complete = !too_long_ && !ghost.frames.empty();
   restart();
   ghost.result = result;
   return complete ? std::optional(std::move(ghost)) : std::nullopt;
+}
+
+namespace {
+double to_milliseconds(const race_clock::clock::time_point time) {
+  return std::chrono::duration<double, std::milli>(time.time_since_epoch())
+      .count();
+}
+} // namespace
+
+void race_clock::restart(const int32_t run_time, const clock::time_point now) {
+  offset_ = run_time - to_milliseconds(now);
+}
+
+void race_clock::follow(const int32_t run_time, const clock::time_point now) {
+  // A pause or a hitch, which can't be smoothed out
+  constexpr double LARGEST_DRIFT = 150.0;
+  constexpr double CORRECTION = 0.1;
+  const double drift = run_time - to_milliseconds(now) - offset_;
+  offset_ += std::abs(drift) > LARGEST_DRIFT ? drift : drift * CORRECTION;
+}
+
+int32_t race_clock::get(const clock::time_point now) const {
+  return static_cast<int32_t>(std::max(to_milliseconds(now) + offset_, 0.0));
 }
 } // namespace free_run
