@@ -1,5 +1,6 @@
 #pragma once
 
+#include "address_filter.hpp"
 #include "content.hpp"
 
 namespace fastdl {
@@ -37,12 +38,16 @@ struct download_progress {
 struct download_request {
   // Tried in order for each item
   std::vector<std::string> base_urls;
+  // The game server's address, which decides where the files may come from
+  std::optional<ipv4_address> server;
   std::vector<content_item> items;
   // Unfinished files are kept here, so a download can continue later
   std::filesystem::path staging;
   hash_cache *hashes{};
 
   std::function<void(const download_progress &)> report;
+  // Called when a URL led to an address the server may not use
+  std::function<void(const std::string &url)> report_refused;
   // Asked before anything is downloaded if the content has libraries
   std::function<bool(const std::vector<std::string> &libraries)>
       allow_libraries;

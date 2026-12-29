@@ -1,9 +1,11 @@
 #pragma once
 
+#include <fastdl/address_filter.hpp>
 #include <game/game.hpp>
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -19,6 +21,7 @@ struct server_item {
 struct server_content {
   std::string server_name;
   std::vector<std::string> base_urls;
+  std::optional<ipv4_address> address;
   std::vector<server_item> items;
 };
 

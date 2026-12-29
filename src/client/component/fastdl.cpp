@@ -383,6 +383,11 @@ void run(const job_ptr &job) {
     request.report = [reporter](const download_progress &progress) {
       (*reporter)(progress);
     };
+    request.report_refused = [](const std::string &url) {
+      printf("[ FastDL ] Blocked %s, because it leads into a private network "
+             "the server isn't in\n",
+             url.c_str());
+    };
     request.allow_libraries = [&](const std::vector<std::string> &libraries) {
       return ask_about_libraries(libraries, job->content.server_name, stop);
     };
@@ -485,6 +490,7 @@ void sync(server_content content, std::function<void(sync_result)> done) {
       downloads_enabled()) {
     job = std::make_shared<sync_job>();
     job->request.base_urls = content.base_urls;
+    job->request.server = content.address;
     job->request.staging = staging_folder();
     for (const server_item &item : content.items) {
       job->request.items.push_back(make_item(item));

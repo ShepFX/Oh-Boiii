@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <format>
 #include <fstream>
 #include <unordered_set>
@@ -53,6 +54,8 @@ std::string to_utf8(const std::filesystem::path &path) {
 struct response {
   bool completed{};
   bool rejected_by_sink{};
+  // It led to an address the server may not use
+  bool refused{};
   long status{};
   std::chrono::seconds retry_after{};
 };
@@ -63,8 +66,9 @@ public:
   // Gets the status and a piece of the body. Returning false ends the transfer.
   using sink = std::function<bool(long status, std::string_view data)>;
 
-  explicit http_session(const std::stop_token &stop)
-      : stop_(stop), curl_(curl_easy_init()) {
+  http_session(const std::stop_token &stop,
+               const std::optional<ipv4_address> server)
+      : stop_(stop), server_(server), curl_(curl_easy_init()) {
     if (!this->curl_) {
       throw failure{"Could not start the download."};
     }
@@ -78,7 +82,7 @@ public:
 
   response get(const std::string &url, const uint64_t offset,
                const sink &on_data) {
-    transfer current{this, &on_data, false};
+    transfer current{.session = this, .on_data = &on_data};
 
     // Keeps the connection open
     curl_easy_reset(this->curl_);
@@ -89,6 +93,13 @@ public:
     curl_easy_setopt(this->curl_, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(this->curl_, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(this->curl_, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    // Sees every address before anything is sent to it, also after a redirect
+    // and whatever a name stands for. A proxy would hide the address. The game
+    // itself needs IPv4, so nobody depends on IPv6 here.
+    curl_easy_setopt(this->curl_, CURLOPT_OPENSOCKETFUNCTION, on_open_socket);
+    curl_easy_setopt(this->curl_, CURLOPT_OPENSOCKETDATA, &current);
+    curl_easy_setopt(this->curl_, CURLOPT_PROXY, "");
+    curl_easy_setopt(this->curl_, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
     curl_easy_setopt(this->curl_, CURLOPT_CONNECTTIMEOUT, 5L);
     curl_easy_setopt(this->curl_, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(this->curl_, CURLOPT_LOW_SPEED_TIME, 30L);
@@ -110,6 +121,7 @@ public:
     response result{};
     result.completed = code == CURLE_OK;
     result.rejected_by_sink = current.rejected;
+    result.refused = !result.completed && current.refused;
     curl_easy_getinfo(this->curl_, CURLINFO_RESPONSE_CODE, &result.status);
     curl_off_t retry_after = 0;
     curl_easy_getinfo(this->curl_, CURLINFO_RETRY_AFTER, &retry_after);
@@ -122,7 +134,25 @@ private:
     http_session *session{};
     const sink *on_data{};
     bool rejected{};
+    bool refused{};
   };
+
+  static curl_socket_t on_open_socket(void *user, const curlsocktype purpose,
+                                      curl_sockaddr *address) {
+    transfer &current = *static_cast<transfer *>(user);
+    if (purpose != CURLSOCKTYPE_IPCXN || address->family != AF_INET) {
+      current.refused = true;
+      return CURL_SOCKET_BAD;
+    }
+    sockaddr_in target{};
+    std::memcpy(&target, &address->addr, sizeof(target));
+    if (!may_download_from(ntohl(target.sin_addr.s_addr),
+                           current.session->server_)) {
+      current.refused = true;
+      return CURL_SOCKET_BAD;
+    }
+    return socket(address->family, address->socktype, address->protocol);
+  }
 
   static size_t on_write(char *data, const size_t size, const size_t count,
                          void *user) {
@@ -143,6 +173,7 @@ private:
   }
 
   std::stop_token stop_;
+  std::optional<ipv4_address> server_;
   CURL *curl_{};
 };
 
@@ -157,7 +188,7 @@ struct pending_file {
 class content_download {
 public:
   content_download(const download_request &request, const std::stop_token &stop)
-      : request_(request), stop_(stop), http_(stop) {}
+      : request_(request), stop_(stop), http_(stop, request.server) {}
 
   std::vector<item_result> run() {
     std::vector<item_result> results(this->request_.items.size());
@@ -269,6 +300,13 @@ private:
         sleep(std::clamp<std::chrono::seconds>(answer.retry_after, 2s, 30s),
               this->stop_);
         continue;
+      }
+      if (answer.refused) {
+        if (this->request_.report_refused) {
+          this->request_.report_refused(url);
+        }
+        this->unreachable_.insert(base);
+        return std::nullopt;
       }
       // A connection that broke half way deserves another try, one that could
       // not be made is most likely blocked
@@ -514,6 +552,13 @@ private:
       const uint64_t had = staged.size;
       if (staged.size < file.size) {
         const response answer = this->receive(entry, staged, done_before);
+        if (answer.refused) {
+          if (this->request_.report_refused) {
+            this->request_.report_refused(entry.url);
+          }
+          throw failure{"The server's download address leads into a private "
+                        "network, so it was blocked."};
+        }
         status = answer.status;
         retry_after = answer.retry_after;
       } else if (file.size == 0) {

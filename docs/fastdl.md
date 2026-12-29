@@ -54,6 +54,11 @@ A web server or CDN takes the load off a busy game server.
    set sv_wwwBaseURL "https://example.com/bo3"
    ```
 
+The address has to work over IPv4. Players' games refuse an address inside a
+private network, such as `192.168.x.x`, also when a name or a redirect leads
+there. It only works for players who join the game server by an address in that
+same network, or on the same PC.
+
 Players get the files from the game server if the web server doesn't have them.
 
 ## Players
