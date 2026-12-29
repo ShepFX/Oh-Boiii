@@ -31,7 +31,8 @@ each match, named after the date, time, map and mode:
   own limit, `demo_filesizelimit`.
 - Old films aren't deleted, so clear the folder now and then.
 
-Only Multiplayer has been tested so far. The game doesn't record the Campaign.
+A film holds the name and player ID of everyone in the match, along with the
+server's public settings. Keep that in mind before you share one.
 
 ## Players
 

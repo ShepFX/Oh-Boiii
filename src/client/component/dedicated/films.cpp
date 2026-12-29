@@ -151,7 +151,7 @@ uint64_t write_game_state_stub(const uint64_t a1, const uint64_t a2,
                                uint32_t clientfield_version, const uint64_t a9,
                                const uint64_t a10, const uint64_t a11,
                                const uint64_t a12) {
-  if (clientfield_version == 0) {
+  if (clientfield_version == 0 && is_recording()) {
     const auto *fields =
         *reinterpret_cast<const uint8_t *const *>(0x1474BAB18_g);
     // Both are only known once all the fields are registered
