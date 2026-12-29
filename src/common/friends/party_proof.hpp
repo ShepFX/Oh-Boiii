@@ -19,4 +19,9 @@ proof create(const utils::cryptography::ecc::key &key, uint64_t host_id,
              const std::string &nonce);
 bool verify(const proof &proof, uint64_t player_id, uint64_t host_id,
             const std::string &nonce);
+
+// Shows a list server that our ID is ours. The server ties the challenge to our
+// address, so it can't be used from anywhere else
+proof create_for_list(const utils::cryptography::ecc::key &key,
+                      const std::string &challenge);
 } // namespace party_proof

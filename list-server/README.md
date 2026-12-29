@@ -73,8 +73,9 @@ the text. Commands are not case sensitive.
 | Player | `getservers T7 <protocol> [full] [empty]`                    | One or more `getserversResponse` packets                                            |
 | Host   | `privRegister <token> [local address]`                       | `privRegisterAck <public address>`                                                  |
 | Player | `privJoin <token> [local address]`                           | `privPeer <token> <addresses>` to both, or `privReject <token>`                     |
-| Player | `friendPublish 2 <id> <nonce or ->`                          | None. Forgotten after 20 seconds                                                    |
-| Player | `friendLookup 1 <request> <id>`                              | `friendOnline`, `friendOffline` or `friendOpen 1 <request> <id> <nonce>`            |
+| Player | `friendPublish 2 <id> <nonce or -> [proof]`                  | `friendProve 1 <id> <challenge>` until the ID is proven. Forgotten after 20 seconds |
+| Player | `friendProof 1 <id> <challenge> <key> <signature>`           | None                                                                                |
+| Player | `friendLookup 1 <request> <id> [proof]`                      | `friendOnline`, `friendOffline` or `friendOpen 1 <request> <id> <nonce>`            |
 | Player | `friendAsk 1 <request> <host id> <own id> <key> <signature>` | `partyAsk 1 <ask> <id> <key> <signature>` to the host                               |
 | Host   | `partyAnswer 1 <ask> <token or ->`                           | `friendPresence 1 <request> <id> <token> <address>` or `friendOnline` to the player |
 | Player | `friendInvite 1 <to> <from> <name>`                          | Passed on, or `friendInviteFailed <to>`                                             |
@@ -126,5 +127,20 @@ right, and only then does the friend get the host's address.
 `friendPublish 1 <id> <token or ->` from older builds still works, but the token
 is dropped, so their parties show as closed.
 
-The server itself doesn't check player IDs. An ID that is in use can't be taken
-over from another address, but someone can claim one that is offline.
+### Who a player is
+
+A player ID is made from the player's key. A client that ends `friendPublish`
+with `proof` gets a challenge, tied to its address, and signs it with that key.
+From then on the ID is proven, until the player is gone for 20 seconds or shows
+up from another address or port. A proven ID can't be taken over by anyone else,
+and its owner gets it back from someone who claimed it without a proof.
+
+A client that ends `friendLookup` with `proof` knows the difference: replies
+about a proven player start with version 2 instead of 1, and it asks its player
+before joining anyone else. It sends `friendAsk 2` for a proven host, which is
+only passed on while that host is proven, and answered with version 2 too. Older
+clients would join without asking, so to them a party is closed unless its host
+is proven.
+
+The challenge doesn't say which list server it is from. Someone who runs another
+one that a player added can pass on a challenge and use the answer here.

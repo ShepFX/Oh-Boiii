@@ -345,7 +345,7 @@ void *matchmaking_servers::RequestFriendsServerList(
         if (!network::is_connectable_address(address))
           continue;
         ::friends::set_master_presence(presence.steam_id, presence.endpoint,
-                                       presence.token);
+                                       presence.token, presence.proven);
         auto item = create_server_item(address, {}, 0, true);
         item.m_nAppID = 311210;
         item.m_steamID.bits = presence.steam_id;
@@ -551,7 +551,7 @@ void matchmaking_servers::RefreshServer(void *hRequest, const int iServer) {
               presence != live.end() && !presence->token.empty();
           if (online)
             ::friends::set_master_presence(steam_id, presence->endpoint,
-                                           presence->token);
+                                           presence->token, presence->proven);
           else if (presence != live.end())
             ::friends::set_closed_presence(steam_id);
           else

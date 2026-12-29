@@ -2,16 +2,14 @@
 
 #include <game/game.hpp>
 
+#include <friends/lookup.hpp>
+
 #include <functional>
 #include <string>
 #include <vector>
 
 namespace nat {
-struct friend_presence {
-  uint64_t steam_id{};
-  std::string token;
-  std::string endpoint;
-};
+using friend_presence = friend_lookup::presence;
 
 using lookup_callback = std::function<void(std::vector<friend_presence>)>;
 
