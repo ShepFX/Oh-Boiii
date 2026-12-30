@@ -126,6 +126,12 @@ void sv_execute_client_messages_stub(game::sv::client_s *client,
     return;
   }
 
+  // Only the header was sent, so there is nothing to unpack. A real player's
+  // message always has something after it
+  if (msg->readcount >= msg->cursize) {
+    return;
+  }
+
   game::sv::SV_ExecuteClientMessage(client, msg);
 
   // A message can carry new userinfo, and with it another ID
