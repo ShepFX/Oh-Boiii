@@ -6,7 +6,9 @@
 #include <utils/hook.hpp>
 #include <utils/string.hpp>
 
+#include "auth.hpp"
 #include "client_command.hpp"
+#include "sv.hpp"
 
 namespace client_command {
 namespace {
@@ -14,6 +16,9 @@ std::unordered_map<std::string, clientCommandHandler_t> handlers;
 
 utils::hook::detour ClientCommand_hook;
 void ClientCommand_ExecuteRegistered(game::ClientNum_t client_num) {
+  // Before the command runs, as the same message can change the ID first
+  auth::keep_proven_xuid(sv::get_client(client_num));
+
   game::level::gentity_t *ent = game::level::client_ent(client_num);
 
   if (ent != nullptr && ent->client != nullptr) {

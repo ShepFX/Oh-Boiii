@@ -611,6 +611,30 @@ bool check_connected_xuids(const game::net::netadr_t &target,
   return unproven.empty();
 }
 
+void keep_proven_xuid(game::sv::client_s *client) {
+  const game::ClientNum_t index = sv::get_client_num(client);
+  if (!game::validate(index) ||
+      client->state == game::net::clientState_t::FREE ||
+      client->address.type == game::net::netadrtype_t::BOT) {
+    return;
+  }
+
+  const proven_player proven = proven_xuids.access<proven_player>(
+      [index](const proven_players &players) {
+        return players[static_cast<size_t>(index)];
+      });
+  if (proven.xuid == 0 || client->get_xuid() == proven.xuid ||
+      !network::are_addresses_equal(client->address, proven.address)) {
+    return;
+  }
+
+  client->set_xuid(proven.xuid);
+  if (game::valid_engine_ptr(client->gentity) &&
+      game::valid_engine_ptr(client->gentity->client)) {
+    client->gentity->client->sess.cs.xuid = proven.xuid;
+  }
+}
+
 void forget_proven_xuid(game::sv::client_s *client, const char *) {
   const game::ClientNum_t index = sv::get_client_num(client);
   if (game::validate(index)) {

@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 
+#include "component/auth.hpp"
 #include "component/error_help.hpp"
 #include "component/exception.hpp"
 #include "component/game_event.hpp"
@@ -126,6 +127,9 @@ void sv_execute_client_messages_stub(game::sv::client_s *client,
   }
 
   game::sv::SV_ExecuteClientMessage(client, msg);
+
+  // A message can carry new userinfo, and with it another ID
+  auth::keep_proven_xuid(client);
 }
 
 thread_local const uint32_t *client_stats = nullptr;

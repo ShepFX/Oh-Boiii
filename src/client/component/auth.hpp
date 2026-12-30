@@ -21,4 +21,7 @@ bool send_fragmented_connect_packet(game::ControllerIndex_t controllerIndex,
                                     game::net::netsrc_t sock,
                                     const game::net::netadr_t *adr,
                                     const char *data, int length);
+
+// Puts back the ID a player proved when they joined, if their game changed it
+void keep_proven_xuid(game::sv::client_s *client);
 } // namespace auth
