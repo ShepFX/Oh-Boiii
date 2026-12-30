@@ -31,4 +31,33 @@ std::string info_string::build() const {
 
   return info_string;
 }
+
+std::optional<std::string> info_string::find_only(std::string_view buffer,
+                                                  const std::string_view key) {
+  // Longer ones are cut or refused by the game
+  constexpr size_t MAX_LENGTH = 1024;
+  if (!buffer.starts_with('\\') || buffer.size() >= MAX_LENGTH) {
+    return std::nullopt;
+  }
+  buffer.remove_prefix(1);
+
+  const std::vector<std::string_view> parts =
+      string::split(buffer, std::string_view("\\"));
+  if (parts.size() % 2 != 0) {
+    return std::nullopt;
+  }
+
+  const std::string wanted = string::to_lower(std::string(key));
+  std::optional<std::string> value{};
+  for (size_t i = 0; i < parts.size(); i += 2) {
+    if (string::to_lower(std::string(parts[i])) != wanted) {
+      continue;
+    }
+    if (value) {
+      return std::nullopt;
+    }
+    value = std::string(parts[i + 1]);
+  }
+  return value;
+}
 } // namespace utils

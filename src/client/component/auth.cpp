@@ -9,10 +9,12 @@
 #include "party.hpp"
 #include "profile_infos.hpp"
 #include "scheduler.hpp"
+#include "sv.hpp"
 
 #include <game/utils.hpp>
 
 #include <utils/byte_buffer.hpp>
+#include <utils/concurrency.hpp>
 #include <utils/cryptography.hpp>
 #include <utils/flags.hpp>
 #include <utils/hook.hpp>
@@ -551,6 +553,73 @@ void evict_stale_challenges() {
   }
 }
 
+// The player ID from a player's userinfo, or nothing if the game could read
+// another one from it than we do
+std::optional<game::XUID> read_xuid(const char *userinfo) {
+  const std::optional<std::string> text =
+      utils::info_string::find_only(userinfo, "xuid");
+  if (!text || text->empty() || text->size() > 16) {
+    return std::nullopt;
+  }
+
+  game::XUID xuid = 0;
+  const char *end = text->data() + text->size();
+  const auto [ptr, error] = std::from_chars(text->data(), end, xuid, 16);
+  return error == std::errc{} && ptr == end ? std::optional(xuid)
+                                            : std::nullopt;
+}
+
+// The ID each player proved with their key when they joined
+struct proven_player {
+  game::net::netadr_t address{};
+  game::XUID xuid{};
+};
+using proven_players = std::array<proven_player, game::CLIENT_INDEX_COUNT>;
+utils::concurrency::container<proven_players> proven_xuids{};
+
+// The game reads the ID from the userinfo by itself. Whatever it made of it,
+// nobody stays with an ID they didn't prove. Local players on one PC share an
+// address, so the others there keep the ones they proved earlier
+bool check_connected_xuids(const game::net::netadr_t &target,
+                           const game::XUID xuid) {
+  std::vector<game::sv::client_s *> unproven{};
+  proven_xuids.access([&](proven_players &players) {
+    game::foreach_connected_client(
+        [&](game::sv::client_s &client, const game::ClientNum_t index) {
+          if (client.address.type == game::net::netadrtype_t::BOT ||
+              !network::are_addresses_equal(client.address, target)) {
+            return;
+          }
+
+          const game::XUID client_xuid = client.get_xuid();
+          proven_player &proven = players[static_cast<size_t>(index)];
+          if (client_xuid == xuid || client_xuid == 0) {
+            proven = {.address = target, .xuid = xuid};
+          } else if (proven.xuid != client_xuid ||
+                     !network::are_addresses_equal(proven.address, target)) {
+            unproven.push_back(&client);
+          }
+        });
+  });
+
+  // Not under the lock, as dropping a player forgets their ID
+  for (game::sv::client_s *client : unproven) {
+    printf("[ Auth ] Dropping a player whose ID %llX isn't theirs\n",
+           client->get_xuid());
+    game::sv::SV_DropClient(client, "EXE_DISCONNECTED", true, true);
+  }
+  return unproven.empty();
+}
+
+void forget_proven_xuid(game::sv::client_s *client, const char *) {
+  const game::ClientNum_t index = sv::get_client_num(client);
+  if (game::validate(index)) {
+    proven_xuids.access([index](proven_players &players) {
+      players[static_cast<size_t>(index)] = {};
+    });
+  }
+}
+
 void dispatch_connect_packet(const game::net::netadr_t &target,
                              const std::string &data,
                              game::LocalClientNum_t client_num) {
@@ -587,8 +656,9 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
       profile_infos::acquire_profile_lock();
 
   const utils::info_string info_string(params[1]);
-  const game::XUID xuid = strtoull(info_string.get("xuid").data(), nullptr, 16);
-  if (xuid != key.get_hash()) {
+  const std::optional<game::XUID> claimed_xuid = read_xuid(params[1]);
+  const game::XUID xuid = claimed_xuid.value_or(0);
+  if (!claimed_xuid || xuid != key.get_hash()) {
     network::send(target, "error", "Bad XUID");
     return;
   }
@@ -610,7 +680,9 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
   profile_infos::add_and_distribute_profile_info(target, xuid, info);
 
   game::sv::SV_DirectConnect(target);
-  handle_new_player(target);
+  if (check_connected_xuids(target, xuid)) {
+    handle_new_player(target);
+  }
 }
 
 void handle_connect_packet_fragment(const game::net::netadr_t &target,
@@ -770,6 +842,7 @@ struct component final : generic_component {
     network::on("playerXuid", handle_player_xuid_packet);
     network::on("getChallengeResponse", set_challenge);
     network::on("getchallenge", send_challenge);
+    sv::on_removeclient(forget_proven_xuid);
 
     // Intercept SV_DirectConnect in SV_AddTestClient
     utils::hook::call(game::select(0x1421EC58C, 0x14052E582),

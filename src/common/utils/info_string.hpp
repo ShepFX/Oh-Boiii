@@ -2,7 +2,9 @@
 
 #include "macros/builtin.hpp"
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace utils {
@@ -76,6 +78,12 @@ public:
   }
 
   std::string build() const;
+
+  // The value of a key that is there exactly once, whatever its case. The game
+  // reads these strings itself and ignores case, so when a key is there twice
+  // it can pick another value than we do
+  static std::optional<std::string> find_only(std::string_view buffer,
+                                              std::string_view key);
 
 private:
   std::unordered_map<std::string, std::string> key_value_pairs_{};
