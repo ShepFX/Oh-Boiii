@@ -44,7 +44,7 @@ jobs:
           cygpath -w "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
 
       - name: Install premake5
-        uses: Jarod42/install-premake5@v7
+        uses: Jarod42/install-premake5@be52c5f4e2e5dd56bfa8ff97d0e6192b04fa6bf8 # v7
         with:
           msdev: vs2026
           ref: v5.0.0
