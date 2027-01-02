@@ -93,7 +93,8 @@ size_t write_callback_stream(void *contents, const size_t size,
 std::optional<std::string> get_data(const std::string_view &url,
                                     const headers &headers,
                                     const std::function<void(size_t)> &callback,
-                                    const uint32_t retries) {
+                                    const uint32_t retries,
+                                    std::string *redirected_to) {
   curl_slist *header_list = nullptr;
   CURL *curl = curl_easy_init();
   if (!curl) {
@@ -126,7 +127,7 @@ std::optional<std::string> get_data(const std::string_view &url,
   curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress_callback);
   curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &helper);
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, redirected_to ? 0L : 1L);
   curl_easy_setopt(curl, CURLOPT_USERAGENT, BRAND_FILE_NAME "/1.0");
   curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
@@ -142,6 +143,12 @@ std::optional<std::string> get_data(const std::string_view &url,
     if (curl_easy_perform(curl) == CURLE_OK) {
       long http_code = 0;
       curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+
+      if (redirected_to) {
+        char *target = nullptr;
+        curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &target);
+        *redirected_to = target ? target : "";
+      }
 
       if (http_code >= 200) {
         return {std::move(buffer)};

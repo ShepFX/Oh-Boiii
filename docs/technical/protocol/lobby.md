@@ -398,6 +398,10 @@ lobbyJoin <token> <xnaddr>
   - Ignored unless the token is the host's current token (or `match` and the
     host has a joinable lobby), and the sender's address is usable: IPv4, port
     1024 or higher, and not 0.x.x.x or multicast. Loopback is allowed.
+  - With `match`, a party in the menus only lets in a sender on the host's own
+    network or VPN. Friends elsewhere have the token. A match lets in anyone.
+  - Limited per address. A sender can't take the place of a member at another
+    address, and only a few senders per address are remembered.
   - If the host is in a match with no game lobby to join, replies `lobbyGame`.
   - Otherwise it remembers that the joiner's `XNADDR` maps to the sender's
     endpoint, so the engine's later lobby packets reach the joiner, and replies

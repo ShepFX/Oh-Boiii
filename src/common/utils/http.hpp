@@ -13,10 +13,12 @@ constexpr const char *PREFERRED_ACCEPT_ENCODING_HEADER =
 
 using headers = std::unordered_map<std::string, std::string>;
 
+// With redirected_to, a redirect isn't followed. It gets the address the
+// server sent us on to, or nothing if it didn't, for the caller to check.
 std::optional<std::string>
 get_data(const std::string_view &url, const headers &headers = {},
-         const std::function<void(size_t)> &callback = {},
-         uint32_t retries = 2);
+         const std::function<void(size_t)> &callback = {}, uint32_t retries = 2,
+         std::string *redirected_to = nullptr);
 // POST with application/x-www-form-urlencoded body. Returns response body on
 // 200, nullopt on any failure. No throw.
 std::optional<std::string> post_data(const std::string_view &url,

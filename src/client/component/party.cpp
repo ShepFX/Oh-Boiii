@@ -703,7 +703,9 @@ void connect_in_mode(const game::net::netadr_t &addr, const game::eModes mode,
     }
     nat::join_match_lobby(addr, lobby == "party" ? [] {
       printf("Connect failed: Could not join their party.\n");
-      toast::show("Connect failed", "Could not join their party",
+      toast::show("Connect failed",
+                  "Could not join their party. Join from your friends list "
+                  "unless you're on the same network",
                   "t7_icon_connect_overlays");
     } : std::function<void()>(connect_direct));
   };

@@ -365,9 +365,25 @@ bool download_preview(const std::string &id, const std::string &url) {
         "https://steamcommunity.com/sharedfiles/filedetails/?id={}", id));
   }
 
+  constexpr size_t MAX_REDIRECTS = 4;
+  size_t redirects = 0;
   for (size_t i = 0; i < urls.size(); ++i) {
+    // A picture's address comes from a script, and where its server sends us
+    // on to has to be one of Steam's as well
+    std::string redirected_to;
     const std::optional<std::string> body =
-        utils::http::get_data(urls[i], headers, {}, 10);
+        utils::http::get_data(urls[i], headers, {}, 10, &redirected_to);
+    if (!redirected_to.empty()) {
+      constexpr std::string_view community = "https://steamcommunity.com/";
+      const bool within_steam = is_steam_image_url(redirected_to) ||
+                                (urls[i].starts_with(community) &&
+                                 redirected_to.starts_with(community));
+      if (redirects++ < MAX_REDIRECTS && within_steam) {
+        urls.insert(urls.begin() + static_cast<ptrdiff_t>(i) + 1,
+                    redirected_to);
+      }
+      continue;
+    }
     if (body) {
       if (is_engine_image(*body)) {
         if (save_preview(id, *body)) {

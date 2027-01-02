@@ -10,6 +10,7 @@
 #include "getinfo.hpp"
 #include "nat.hpp"
 #include "network.hpp"
+#include "own_address.hpp"
 #include "party.hpp"
 #include "profile_infos.hpp"
 #include "scheduler.hpp"
@@ -795,6 +796,13 @@ void receive_lobby_join(const game::net::netadr_t &sender,
            ? joinable_lobby().empty()
            : hosting_token.empty() || parts[0] != hosting_token) ||
       !is_lobby_address(sender) || !limiter.allow(sender.addr))
+    return;
+
+  // A party is open to friends, who get its token once they've shown who they
+  // are. Without it only players on our own network get in, as anyone on the
+  // internet can find out an address
+  if (parts[0] == "match" && joinable_lobby() == "party" &&
+      !own_address::is_on_local_network(sender))
     return;
 
   if (hosting_match() && !lobby_host_info(game::lobby::LobbyType::GAME)) {

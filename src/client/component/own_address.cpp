@@ -26,11 +26,16 @@ struct list_challenge {
   std::chrono::steady_clock::time_point asked;
 };
 
+struct local_network {
+  fastdl::ipv4_address address{};
+  int prefix_length{};
+};
+
 struct state {
   // What the server lists saw us at
   std::vector<fastdl::ipv4_address> learned;
   std::vector<list_challenge> challenges;
-  std::vector<fastdl::ipv4_address> local;
+  std::vector<local_network> local;
   std::optional<std::chrono::steady_clock::time_point> local_read;
 };
 
@@ -61,31 +66,60 @@ std::optional<fastdl::ipv4_address> parse_ipv4(std::string text) {
   return ntohl(parsed.s_addr);
 }
 
-// The addresses of this PC's network adapters. A server that is on the
-// internet without a router in between has its address here
-std::vector<fastdl::ipv4_address> read_local_addresses() {
-  std::vector<fastdl::ipv4_address> result;
-  char name[256]{};
-  if (gethostname(name, sizeof(name) - 1) != 0) {
+// The addresses of this PC's network adapters, and how much of each the
+// others on its network share. A server that is on the internet without a
+// router in between has its address here
+std::vector<local_network> read_local_networks() {
+  std::vector<local_network> result;
+  ULONG size = 16 * 1024;
+  std::vector<uint8_t> buffer(size);
+  constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                          GAA_FLAG_SKIP_DNS_SERVER;
+  ULONG status = GetAdaptersAddresses(
+      AF_INET, flags, nullptr,
+      reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data()), &size);
+  if (status == ERROR_BUFFER_OVERFLOW) {
+    buffer.resize(size);
+    status = GetAdaptersAddresses(
+        AF_INET, flags, nullptr,
+        reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data()), &size);
+  }
+  if (status != NO_ERROR) {
     return result;
   }
 
-  addrinfo hints{};
-  hints.ai_family = AF_INET;
-  addrinfo *found = nullptr;
-  if (getaddrinfo(name, nullptr, &hints, &found) != 0) {
-    return result;
-  }
-  for (const addrinfo *entry = found; entry; entry = entry->ai_next) {
-    if (entry->ai_family == AF_INET && entry->ai_addr &&
-        entry->ai_addrlen >= sizeof(sockaddr_in)) {
+  for (const IP_ADAPTER_ADDRESSES *adapter =
+           reinterpret_cast<const IP_ADAPTER_ADDRESSES *>(buffer.data());
+       adapter; adapter = adapter->Next) {
+    if (adapter->OperStatus != IfOperStatusUp) {
+      continue;
+    }
+    for (const IP_ADAPTER_UNICAST_ADDRESS *entry = adapter->FirstUnicastAddress;
+         entry; entry = entry->Next) {
+      const sockaddr *address = entry->Address.lpSockaddr;
+      if (!address || address->sa_family != AF_INET ||
+          entry->Address.iSockaddrLength <
+              static_cast<int>(sizeof(sockaddr_in))) {
+        continue;
+      }
       result.push_back(
-          ntohl(reinterpret_cast<const sockaddr_in *>(entry->ai_addr)
-                    ->sin_addr.s_addr));
+          {ntohl(
+               reinterpret_cast<const sockaddr_in *>(address)->sin_addr.s_addr),
+           std::clamp(static_cast<int>(entry->OnLinkPrefixLength), 0, 32)});
     }
   }
-  freeaddrinfo(found);
   return result;
+}
+
+// Needs the lock on state_mutex
+const std::vector<local_network> &get_local_networks() {
+  const auto now = std::chrono::steady_clock::now();
+  if (!current.local_read ||
+      now - *current.local_read > LOCAL_ADDRESS_LIFETIME) {
+    current.local = read_local_networks();
+    current.local_read = now;
+  }
+  return current.local;
 }
 
 // Set by the owner of a server that players reach through another address
@@ -166,14 +200,10 @@ verdict check(const game::net::netadr_t &address) {
     known.push_back(*hosted);
   }
   {
-    const auto now = std::chrono::steady_clock::now();
     const std::scoped_lock lock(state_mutex);
-    if (!current.local_read ||
-        now - *current.local_read > LOCAL_ADDRESS_LIFETIME) {
-      current.local = read_local_addresses();
-      current.local_read = now;
+    for (const local_network &network : get_local_networks()) {
+      known.push_back(network.address);
     }
-    known.insert(known.end(), current.local.begin(), current.local.end());
     known.insert(known.end(), current.learned.begin(), current.learned.end());
   }
 
@@ -183,6 +213,24 @@ verdict check(const game::net::netadr_t &address) {
   const bool knows_internet_address = std::ranges::any_of(
       known, [](const fastdl::ipv4_address entry) { return !is_local(entry); });
   return knows_internet_address ? verdict::not_ours : verdict::unknown;
+}
+
+bool is_on_local_network(const game::net::netadr_t &address) {
+  if (!network::is_ip_address(address)) {
+    return true;
+  }
+  const fastdl::ipv4_address wanted = to_ipv4(address);
+  if (is_local(wanted)) {
+    return true;
+  }
+  // A VPN can hand out addresses that look like the internet's
+  const std::scoped_lock lock(state_mutex);
+  return std::ranges::any_of(
+      get_local_networks(), [wanted](const local_network &network) {
+        return network.prefix_length >= 8 &&
+               fastdl::ipv4_block{network.address, network.prefix_length}
+                   .contains(wanted);
+      });
 }
 
 void note_list_challenge(const game::net::netadr_t &list,
