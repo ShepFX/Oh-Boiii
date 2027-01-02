@@ -263,7 +263,7 @@ void start(const command::params &params) {
 
 void follow(const game::net::netadr_t &sender, const network::data_view &,
             game::LocalClientNum_t) {
-  if (nat::has_party_members() || !nat::is_lobby_peer(sender)) {
+  if (nat::has_party_members() || !nat::is_lobby_leader(sender)) {
     return;
   }
   scheduler::once(

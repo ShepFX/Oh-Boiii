@@ -107,6 +107,15 @@ func TestServerIsListedOnlyAfterAnsweringItsChallenge(t *testing.T) {
 	}
 }
 
+func TestListedServerHearsItsAddress(t *testing.T) {
+	h := newHarness(t)
+	out := h.packet("198.51.100.1:27017", "heartbeat T7")
+	challenge := strings.TrimPrefix(out[0].text, "\xff\xff\xff\xffgetinfo ")
+	h.expect(h.packet("198.51.100.1:27017", infoReply(challenge, 8, 0, 18)),
+		sent{addr("198.51.100.1:27017"), "listed " + challenge + " 198.51.100.1:27017"})
+	h.expect(h.packet("198.51.100.1:27017", infoReply("wrong", 8, 0, 18)))
+}
+
 func TestChallengeBelongsToOneAddress(t *testing.T) {
 	h := newHarness(t)
 	out := h.packet("203.0.113.1:27017", "heartbeat T7")

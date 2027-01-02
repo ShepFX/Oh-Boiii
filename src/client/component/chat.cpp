@@ -126,7 +126,8 @@ void cmd_chat_f(game::level::gentity_s *ent, const command::params_sv &params) {
 
   // Not a mistake! + 2 is necessary for the GSC script to receive only the
   // actual chat text
-  game::scr::Scr_AddString(game::scr::SCRIPTINSTANCE_SERVER, p.data() + 2);
+  game::scr::Scr_AddString(game::scr::SCRIPTINSTANCE_SERVER,
+                           p.size() > 2 ? p.data() + 2 : "");
   game::scr::Scr_Notify_Canon(ent, game::CanonHash(params[0]), 1);
 
   if (!is_muted(ent)) {

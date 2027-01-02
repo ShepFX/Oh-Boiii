@@ -69,7 +69,7 @@ the text. Commands are not case sensitive.
 | From   | Message                                                      | Answer                                                                              |
 | ------ | ------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
 | Server | `heartbeat T7`                                               | `getinfo <challenge>`                                                               |
-| Server | `infoResponse\n\key\value...`                                | None. Listed if the challenge is right, dropped after 12 minutes                    |
+| Server | `infoResponse\n\key\value...`                                | `listed <challenge> <ip:port>` if the challenge is right. Dropped after 12 minutes  |
 | Player | `getservers T7 <protocol> [full] [empty]`                    | One or more `getserversResponse` packets                                            |
 | Host   | `privRegister <token> [local address]`                       | `privRegisterAck <public address>`                                                  |
 | Player | `privJoin <token> [local address]`                           | `privPeer <token> <addresses>` to both, or `privReject <token>`                     |

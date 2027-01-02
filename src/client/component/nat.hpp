@@ -24,6 +24,8 @@ std::string joinable_lobby();
 void join_match_lobby(const game::net::netadr_t &host,
                       std::function<void()> fallback);
 bool is_lobby_peer(const game::net::netadr_t &address);
+// The host of the party or match lobby we joined, whose lead we follow
+bool is_lobby_leader(const game::net::netadr_t &address);
 std::vector<game::net::netadr_t> get_lobby_peers();
 bool has_party_lobby();
 bool in_game_lobby_of(const game::net::netadr_t &host);

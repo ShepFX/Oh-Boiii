@@ -464,6 +464,11 @@ keys matter for lobbies:
   servers always send it empty.
 - `modId`: the server's mod, so a joiner can get the same mod before joining.
 
+A server list that lists the server answers its `infoResponse` with
+`listed <challenge> <address>`: the challenge from the list's `getinfo` and the
+address the list saw the server at. A server behind a router learns its internet
+address this way. It only believes a list that echoes the challenge it just sent.
+
 ### `getchallenge` (client to server)
 
 ```
@@ -473,9 +478,11 @@ getchallenge
 - **Sent**: while the client is connecting to a server, every 3 seconds until it
   gets a challenge. A client with two local players sends it once and uses the
   challenge for both, because the server keeps one challenge per address.
-- **Server handling**: replies `getChallengeResponse` with the challenge it
-  issued to that address. A challenge stays valid for 10 minutes; after that,
-  the next request gets a new one.
+- **Server handling**: replies `getChallengeResponse` with the challenge for
+  that address. It is worked out from the address, a secret and the time, so the
+  server keeps nothing until the player signs it. A challenge changes every 5
+  minutes and the one before it stays valid, so each is good for 5 to 10
+  minutes. Requests are limited per address.
 
 ### `getChallengeResponse` (server to client)
 
@@ -483,11 +490,12 @@ getchallenge
 getChallengeResponse <32 bytes>
 ```
 
-The payload is 32 raw random bytes, not text.
+The payload is 32 raw bytes, not text. A server that uses hardware IDs adds
+its offer after them.
 
-- **Client handling**: stores the challenge and moves every connecting local
-  client from the challenging state to the connecting state, which sends
-  `connect`.
+- **Client handling**: ignored unless it comes from the server the client is
+  connecting to. Stores the challenge and moves every connecting local client
+  from the challenging state to the connecting state, which sends `connect`.
 
 ### `connect` (client to server, fragmented)
 
@@ -500,16 +508,42 @@ The reassembled message:
 | `int32` | Profile version                                                        |
 | string  | Profile data                                                           |
 | string  | The engine's connect info string                                       |
+| string  | The player's hardware ID, sealed for this server. Empty if not asked   |
+| string  | The server's IPv4 address as the player joined it, such as `192.0.2.1` |
+| string  | Signature of the join message below                                    |
+| string  | Proof of the network password. Empty if the server doesn't check one   |
+
+The last four fields are optional, and each needs the ones before it. Older
+clients stop after the info string or the hardware ID.
+
+The join message is `Oh-Boiii: I am joining the server at`, a line feed, the
+address, a line feed and the 32 challenge bytes. It ties the player's answer to
+the server they meant to join. Without it, a server could ask for another
+server's challenge, have a joining player sign it, and join that server as them.
+
+The password proof is the SHA-256 of `Oh-Boiii: I know the network password`, a
+line feed, the 32 challenge bytes, and 32 bytes of PBKDF2-SHA256 over the
+password (salt `Oh-Boiii net_password`, 20000 rounds). A client sends it to a
+server whose `net_password_hash` is `1`, and to one it joins without asking.
 
 - **Server handling**:
-  - Verifies the signature against the challenge it issued to the sender. On
+  - Verifies the signature against the challenge for the sender's address. On
     failure it replies `error Bad signature`.
+  - Verifies the join message's signature, then checks the address in it. The
+    address is the server's if it is a home or company network address, one of
+    the PC's own, one in `sv_publicAddress`, or the one a server list saw the
+    server at (`listed`). If the server knows an internet address of its own and
+    this isn't one, it refuses. `sv_joinProof` sets who needs a join message:
+    nobody (0), players who sent one before (1, the default, kept in
+    `boiii_players/user/join_proofs.txt`) or everyone (2).
+  - If `net_password` is set, verifies the password proof.
   - Reads `xuid` from the info string. It must equal the hash of the public key,
     so a player can't claim someone else's XUID. Otherwise `error Bad XUID`.
   - Reads `name`. It must not be empty or contain `%`, `~` or characters outside
     printable ASCII. Otherwise `error Bad name`.
-  - Stores the profile and sends it to the other players (`profileInfo`), lets
-    the engine connect the player, then sends out XUIDs (`playerXuid`).
+  - Stores the profile and lets the engine connect the player. Only if the
+    engine took them, it sends the profile to the other players and theirs to
+    the new one (`profileInfo`), then sends out XUIDs (`playerXuid`).
 
 ### `playerXuid` (server to clients)
 

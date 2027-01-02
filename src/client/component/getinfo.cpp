@@ -9,6 +9,7 @@
 #include "nat.hpp"
 #include "network.hpp"
 #include "network_password.hpp"
+#include "own_address.hpp"
 #include "scheduler.hpp"
 #include "workshop/workshop.hpp"
 
@@ -122,7 +123,8 @@ utils::info_string build_info() {
   info.set("usermapId", usermapId);
 
   if (network_password::is_password_set()) {
-    info.set("net_password_hash", network_password::get_password_hash_string());
+    // Not the password's hash, which anyone could work the password out from
+    info.set("net_password_hash", std::string(network_password::SERVER_CHECKS));
   }
   return info;
 }
@@ -193,7 +195,9 @@ struct component final : generic_component {
         return;
       }
       utils::info_string info = get_info();
-      info.set("challenge", std::string{data.begin(), data.end()});
+      const std::string challenge{data.begin(), data.end()};
+      own_address::note_list_challenge(target, challenge);
+      info.set("challenge", challenge);
       network::send(target, "infoResponse", info.build(), '\n');
     });
   }

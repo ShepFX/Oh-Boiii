@@ -5,6 +5,9 @@
 namespace game::fragment_handler {
 namespace {
 constexpr size_t MAX_FRAGMENTS = 100;
+// Senders split at 0x400 bytes
+constexpr size_t MAX_FRAGMENT_SIZE = 0x800;
+constexpr size_t MAX_ADDRESSES = 2048;
 
 using fragments = std::unordered_map<size_t, std::string>;
 
@@ -46,12 +49,17 @@ bool handle(const net::netadr_t &target, utils::byte_buffer &buffer,
 
   auto fragment_data = buffer.get_remaining_data();
 
-  if (fragment_index > fragment_count || !fragment_count ||
-      fragment_count > MAX_FRAGMENTS) {
+  if (fragment_index >= fragment_count || fragment_count > MAX_FRAGMENTS ||
+      fragment_data.size() > MAX_FRAGMENT_SIZE) {
     return false;
   }
 
   return global_map.access<bool>([&](address_fragment_map &map) {
+    // Anyone can send these, from any address they like to claim
+    if (!map.contains(target) && map.size() >= MAX_ADDRESSES) {
+      return false;
+    }
+
     auto &user_map = map[target];
     if (!user_map.contains(fragment_id) && user_map.size() > MAX_FRAGMENTS) {
       return false;
@@ -67,21 +75,20 @@ bool handle(const net::netadr_t &target, utils::byte_buffer &buffer,
       return false;
     }
 
-    if (packet_queue.fragments.size() + 1 < fragment_count) {
-      packet_queue.fragments[fragment_index] = std::move(fragment_data);
+    packet_queue.fragments[fragment_index] = std::move(fragment_data);
+    if (packet_queue.fragments.size() < fragment_count) {
       return false;
     }
 
     final_packet.clear();
 
     for (size_t i = 0; i < fragment_count; ++i) {
-      if (i == fragment_index) {
-        final_packet.append(fragment_data);
-      } else {
-        final_packet.append(packet_queue.fragments.at(i));
-      }
+      final_packet.append(packet_queue.fragments.at(i));
     }
 
+    // A packet is handed over once. Kept, every repeat of one of its fragments
+    // would hand it over again
+    user_map.erase(fragment_id);
     return true;
   });
 }

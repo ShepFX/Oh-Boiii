@@ -777,6 +777,9 @@ void handle_connect_query_response(const bool success,
 
   // Verify network password
   const std::string server_net_hash = info.get("net_password_hash");
+  const bool server_checks_password =
+      server_net_hash == network_password::SERVER_CHECKS;
+  network_password::set_server_checks(target, server_checks_password);
   if (!server_net_hash.empty() && server_net_hash != "0") {
     if (!network_password::is_password_set()) {
       const char *msg = "Server requires a network password.";
@@ -785,9 +788,9 @@ void handle_connect_query_response(const bool success,
       return;
     }
 
-    const std::string client_hash =
-        network_password::get_password_hash_string();
-    if (client_hash != server_net_hash) {
+    // Older servers leave the check to us. Newer ones do it when we join
+    if (!server_checks_password &&
+        network_password::get_password_hash_string() != server_net_hash) {
       const char *msg = "Network password mismatch.";
       printf("Connect failed: %s\n", msg);
       toast::show("Connect failed", msg, "t7_icon_connect_overlays");
@@ -796,6 +799,13 @@ void handle_connect_query_response(const bool success,
   } else if (network_password::is_password_set()) {
     printf("Client has network password set but server does not. Allowing "
            "connection.\n");
+  }
+
+  // The password of the last private server is kept to fill in next time, and
+  // goes out with our player info. A server without one has no business with it
+  if (info.get("isPrivate") != "1" &&
+      !game::get_dvar_string("password").value_or("").empty()) {
+    game::Dvar_SetFromStringByName("password", "", true);
   }
 
   const std::string mapname = info.get("mapname");

@@ -224,7 +224,14 @@ that off.
 
 - **IW4MAdmin** works with the BOIII Parser it comes with, see
   [IW4MAdmin](docs/iw4madmin.md).
-- **Rcon** is off until you set an `rcon_password`.
+- **Rcon** is off until you set an `rcon_password`. Make it long and random:
+  rcon needs no answer from the server, so guesses can't be traced to anyone.
+- **A private server:** with `net_password` set, only players who set the same
+  `net_password` can join. Both need a version newer than 3.6.1.
+- **Player IDs** can't be borrowed by another server that a player joins, as
+  long as their client is newer than 3.6.1. `sv_joinProof 2` keeps older clients
+  out, `0` turns the check off. If players join through an address the server
+  lists don't show, such as a proxy, put it in `sv_publicAddress`.
 - **Bans:** `hwban <player number> [reason]` bans a player by their player ID
   and a scrambled ID for their PC. Servers ask players for that ID by default,
   so read [Bans](docs/hardware-bans.md) for what it means for you and them.

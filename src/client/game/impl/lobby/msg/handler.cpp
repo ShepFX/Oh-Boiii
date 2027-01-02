@@ -872,7 +872,11 @@ void HandleClientReliableData(ControllerIndex_t controllerIndex,
         session::LobbySession_SetPlatformSessionID(session,
                                                    msgData.platformSessionID);
       }
-      if ((msgData.dataMask & (1ul << 2)) != 0) {
+      // Like the change of leader above, only the leader may have someone
+      // removed. The game lets any member do it
+      if ((msgData.dataMask & (1ul << 2)) != 0 &&
+          (session->leader.xuid == fromXUID ||
+           session->host.info.xuid == fromXUID)) {
         lobby::host::LobbyHostMsg_SendDisconnectClient(
             controllerIndex, msgData.lobbyType, msgData.disconnectClientXuid,
             msgData.disconnectClient);

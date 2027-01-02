@@ -196,6 +196,9 @@ func (s *service) infoResponse(from netip.AddrPort, payload string, now time.Tim
 	if !known {
 		s.log.Info("server listed", "server", from, "total", len(s.servers))
 	}
+	// A server behind a router can't see its own address. It needs it to tell
+	// whether a player meant to join it. The challenge shows this is from us.
+	s.reply(from, "listed", info["challenge"], from.String())
 }
 
 func (s *service) hasRoomFor(ip netip.Addr) bool {

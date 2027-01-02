@@ -6,6 +6,8 @@
 #include "bans.hpp"
 #include "command.hpp"
 #include "network.hpp"
+#include "network_password.hpp"
+#include "own_address.hpp"
 #include "party.hpp"
 #include "profile_infos.hpp"
 #include "scheduler.hpp"
@@ -22,6 +24,7 @@
 #include <utils/io.hpp>
 #include <utils/named_mutex.hpp>
 #include <utils/properties.hpp>
+#include <utils/rate_limiter.hpp>
 #include <utils/smbios.hpp>
 #include <utils/string.hpp>
 
@@ -221,9 +224,32 @@ static std::mutex latest_challenge_mutex;
 typedef array<uint8_t, CHALLENGE_LENGTH> challenge_t;
 static challenge_t latest_challenge = {0};
 
+// What a player signs to show which server they meant to join. A server
+// that passes their answer on to another one gets nowhere, as that one isn't
+// at this address. Always longer than a challenge, so a server can't ask for
+// one of these by sending it as its challenge.
+std::string join_message(const std::string_view challenge,
+                         const std::string_view server_ip) {
+  std::string message = "Oh-Boiii: I am joining the server at\n";
+  message.append(server_ip);
+  message.push_back('\n');
+  message.append(challenge);
+  return message;
+}
+
+std::string ip_text(const game::net::netadr_t &address) {
+  return std::format("{}.{}.{}.{}", address.ipv4.a, address.ipv4.b,
+                     address.ipv4.c, address.ipv4.d);
+}
+
 void set_challenge(const game::net::netadr_t &target,
                    const network::data_view &data,
                    game::LocalClientNum_t client_num) {
+  // Anyone could otherwise have us sign a challenge of their choosing
+  if (!game::is_client() ||
+      !network::are_addresses_equal(target, party::get_connected_server())) {
+    return;
+  }
 
   {
     std::scoped_lock lock(latest_challenge_mutex);
@@ -282,10 +308,20 @@ std::string serialize_connect_data(game::ControllerIndex_t controllerIndex,
 
   buffer.write_string(data);
 
-  // Last, as servers that don't use hardware IDs don't read this far
+  // Servers that don't use hardware IDs don't read this far
   const std::string hardware_id = bans::get_sealed_hardware_id(server);
-  if (!hardware_id.empty()) {
+  const bool names_server = network::is_ip_address(server);
+  if (!hardware_id.empty() || names_server) {
     buffer.write_string(hardware_id);
+  }
+
+  // Last, as older servers don't know about it
+  if (names_server) {
+    const std::string ip = ip_text(server);
+    buffer.write_string(ip);
+    buffer.write_string(utils::cryptography::ecc::sign_message(
+        get_key(controllerIndex), join_message(challenge, ip)));
+    buffer.write_string(network_password::get_proof(server, challenge));
   }
 
   return buffer.move_buffer();
@@ -410,63 +446,34 @@ inline bool is_invalid_char(const int c) {
   return c == '%' || c == '~' || c < 32 || c > 126;
 }
 
-static constexpr uint64_t CHALLENGE_EVICT_MS =
-    std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::minutes(10))
-        .count();
-struct IssuedChallenge {
-  uint64_t time;
-  challenge_t challenge;
-  bool initialized;
+constexpr std::chrono::minutes CHALLENGE_WINDOW{5};
 
-  [[nodiscard]] bool valid() const noexcept {
-    if (initialized) {
-      const uint64_t now_ms =
-          std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::system_clock::now().time_since_epoch())
-              .count();
-      return now_ms - time < CHALLENGE_EVICT_MS;
-    }
-    return false;
-  }
+// Made from the player's address, so nothing is kept for a challenge that is
+// never signed. A list of them could be filled up from made-up addresses
+std::string make_challenge(const game::net::netadr_t &address,
+                           const int64_t window) {
+  static const std::string secret = [] {
+    std::string bytes(32, '\0');
+    utils::cryptography::random::get_data(bytes.data(), bytes.size());
+    return bytes;
+  }();
 
-  [[nodiscard]] bool stale() const noexcept { return !valid(); }
-
-  // Keeps a challenge that is still valid, so one a client is about to sign
-  // isn't replaced, but gives the client the full time to use it
-  void issue() noexcept {
-    if (stale()) {
-      utils::cryptography::random::get_data(reinterpret_cast<void *>(challenge),
-                                            std::size(challenge));
-      initialized = true;
-    }
-    time = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch())
-            .count());
-  }
-};
-
-typedef concurrent_hash_map<game::net::netadr_t, IssuedChallenge>
-    challengeMap_t;
-static challengeMap_t issued_challenges = {};
-
-// Local players on one PC share the challenge the first of them asked for, so
-// they have to share its entry too
-game::net::netadr_t challenge_owner(game::net::netadr_t address) {
-  address.localNetID = game::net::netsrc_t::SERVER;
-  return address;
+  // Local players on one PC share the challenge the first of them asked for,
+  // so only the address they have in common goes in
+  std::string data = secret;
+  data.append(reinterpret_cast<const char *>(&address.addr),
+              sizeof(address.addr));
+  data.append(reinterpret_cast<const char *>(&address.port),
+              sizeof(address.port));
+  data.append(reinterpret_cast<const char *>(&window), sizeof(window));
+  return utils::cryptography::sha256::compute(data);
 }
 
-void issue_challenge(const game::net::netadr_t &target,
-                     challenge_t &challenge) {
-  const game::net::netadr_t owner = challenge_owner(target);
-  while (issued_challenges.try_emplace_l(
-      owner, [&challenge](challengeMap_t::value_type &v) {
-        v.second.issue();
-        memcpy(challenge, v.second.challenge, std::size(challenge));
-      })) {
-  }
+int64_t challenge_window() {
+  return std::chrono::duration_cast<std::chrono::minutes>(
+             std::chrono::steady_clock::now().time_since_epoch())
+             .count() /
+         CHALLENGE_WINDOW.count();
 }
 
 // Whether the key belongs to a player of this PC
@@ -476,9 +483,10 @@ bool is_own_key(const utils::cryptography::ecc::key &key) {
           key.get_hash() == get_client_guid(game::CONTROLLER_INDEX_1));
 }
 
-bool find_challenge(const game::net::netadr_t &target,
-                    const utils::cryptography::ecc::key &key,
-                    challenge_t &challenge) {
+// The challenges a player at this address may have signed
+std::vector<std::string>
+find_challenges(const game::net::netadr_t &target,
+                const utils::cryptography::ecc::key &key) {
   // Our own player joining a game we run, which includes the one behind the
   // main menu. The packets stay inside this process, so the challenge we send
   // over the network never reaches them. Check what they signed instead. Only
@@ -486,41 +494,39 @@ bool find_challenge(const game::net::netadr_t &target,
   // could fake the address.
   if (target.type == game::net::netadrtype_t::LOOPBACK) {
     if (!is_own_key(key)) {
-      return false;
+      return {};
     }
     const std::scoped_lock lock(latest_challenge_mutex);
-    memcpy(challenge, latest_challenge, std::size(challenge));
-    return true;
+    return {std::string(reinterpret_cast<const char *>(latest_challenge),
+                        CHALLENGE_LENGTH)};
   }
 
-  bool found = false;
-  issued_challenges.if_contains(
-      challenge_owner(target),
-      [&challenge, &found](const challengeMap_t::value_type &v) {
-        if (v.second.valid()) {
-          memcpy(challenge, v.second.challenge, std::size(challenge));
-          found = true;
-        }
-      });
-  return found;
+  // One handed out just before the window moved on is still good
+  const int64_t window = challenge_window();
+  return {make_challenge(target, window), make_challenge(target, window - 1)};
 }
 
 void send_challenge(const game::net::netadr_t &addr,
                     [[maybe_unused]] const network::data_view & /*unused*/,
                     [[maybe_unused]] game::LocalClientNum_t localClientNum) {
+  // The sender's address is easily faked, so without a limit our answers could
+  // be used to flood someone else
+  static utils::rate_limiter limiter{2.0, 10.0};
+  if (!game::server_running() ||
+      (network::is_ip_address(addr) && !limiter.allow(addr.addr))) {
+    return;
+  }
 
   constexpr char CHALLENGE_RESPONSE_COMMAND_PREFIX[] = {
       '\xFF', '\xFF', '\xFF', '\xFF', 'g', 'e', 't', 'C', 'h',
       'a',    'l',    'l',    'e',    'n', 'g', 'e', 'R', 'e',
       's',    'p',    'o',    'n',    's', 'e', ' '};
 
-  challenge_t challenge = {0};
-  issue_challenge(addr, challenge);
+  const std::string challenge = make_challenge(addr, challenge_window());
 
   std::string response(CHALLENGE_RESPONSE_COMMAND_PREFIX,
                        std::size(CHALLENGE_RESPONSE_COMMAND_PREFIX));
-  response.append(reinterpret_cast<const char *>(challenge),
-                  std::size(challenge));
+  response.append(challenge);
   // Clients that don't know about hardware IDs only read the challenge
   response.append(bans::get_offer());
 
@@ -533,24 +539,6 @@ void send_challenge(const game::net::netadr_t &addr,
 #endif
 
   network::send_data(addr, response);
-}
-
-void evict_stale_challenges() {
-  std::vector<game::net::netadr_t> evict_addresses;
-
-  issued_challenges.for_each(
-      [&evict_addresses](const challengeMap_t::value_type &v) {
-        if (v.second.stale()) {
-          evict_addresses.push_back(v.first);
-        }
-      });
-
-  for (const game::net::netadr_t &addr : evict_addresses) {
-    issued_challenges.erase_if(addr, [](const challengeMap_t::value_type &v) {
-      // In case of modification in the interim
-      return v.second.stale();
-    });
-  }
 }
 
 // The player ID from a player's userinfo, or nothing if the game could read
@@ -644,9 +632,134 @@ void forget_proven_xuid(game::sv::client_s *client, const char *) {
   }
 }
 
+enum join_proof_mode : int32_t {
+  PROOF_OFF = 0,
+  // From players who sent one before, so older clients can still join
+  PROOF_ONCE_SENT = 1,
+  PROOF_REQUIRE = 2
+};
+game::EngineDependentDvar sv_join_proof;
+
+join_proof_mode get_join_proof_mode() {
+  return sv_join_proof ? static_cast<join_proof_mode>(sv_join_proof.get_int())
+                       : PROOF_ONCE_SENT;
+}
+
+constexpr const char *JOIN_PROOFS_FILE = "boiii_players/user/join_proofs.txt";
+constexpr size_t MAX_JOIN_PROOF_PLAYERS = 100000;
+
+// The players whose client says which server it is joining. One of them who
+// shows up without saying so was sent here by a server that passed their
+// answer on, with that part left off
+class join_proof_players {
+public:
+  bool contains(const game::XUID xuid) {
+    const std::scoped_lock lock(this->mutex_);
+    this->load();
+    return this->players_.contains(xuid);
+  }
+
+  void add(const game::XUID xuid) {
+    const std::scoped_lock lock(this->mutex_);
+    this->load();
+    if (this->players_.size() >= MAX_JOIN_PROOF_PLAYERS ||
+        !this->players_.insert(xuid).second) {
+      return;
+    }
+    utils::io::write_file(JOIN_PROOFS_FILE, std::format("{:x}\n", xuid), true);
+  }
+
+private:
+  std::mutex mutex_;
+  bool loaded_{};
+  std::unordered_set<game::XUID> players_;
+
+  void load() {
+    if (std::exchange(this->loaded_, true)) {
+      return;
+    }
+    std::string data{};
+    if (!utils::io::read_file(JOIN_PROOFS_FILE, &data)) {
+      return;
+    }
+    for (const std::string &line : utils::string::split(data, '\n')) {
+      game::XUID xuid = 0;
+      const char *end = line.data() + line.size();
+      const auto [ptr, error] = std::from_chars(line.data(), end, xuid, 16);
+      if (error == std::errc{} && ptr == end && xuid != 0 &&
+          this->players_.size() < MAX_JOIN_PROOF_PLAYERS) {
+        this->players_.insert(xuid);
+      }
+    }
+  }
+};
+join_proof_players join_proof_senders;
+
+struct join_proof {
+  std::string server_ip;
+  std::string signature;
+};
+
+// Why the player can't join. Empty if they can
+std::string check_join_proof(const game::net::netadr_t &target,
+                             const utils::cryptography::ecc::key &key,
+                             const game::XUID xuid,
+                             const std::string_view challenge,
+                             const std::optional<join_proof> &proof) {
+  const join_proof_mode mode = get_join_proof_mode();
+  // Nobody else can have a packet come from inside this process
+  if (mode == PROOF_OFF || !network::is_ip_address(target)) {
+    return {};
+  }
+
+  if (!proof) {
+    if (mode == PROOF_REQUIRE || join_proof_senders.contains(xuid)) {
+      return "This server needs a newer client. Update " BRAND_NAME " to join";
+    }
+    return {};
+  }
+
+  if (!utils::cryptography::ecc::verify_message(
+          key, join_message(challenge, proof->server_ip), proof->signature)) {
+    return "Bad signature";
+  }
+
+  game::net::netadr_t joined = target;
+  in_addr parsed{};
+  if (proof->server_ip.size() > 15 ||
+      inet_pton(AF_INET, proof->server_ip.c_str(), &parsed) != 1) {
+    return "Bad signature";
+  }
+  joined.addr = parsed.s_addr;
+  if (own_address::check(joined) == own_address::verdict::not_ours) {
+    printf("[ Auth ] Refused %llx, who joined %s and was passed on to us. If "
+           "that is this server's address, add it to sv_publicAddress\n",
+           xuid, proof->server_ip.c_str());
+    return "You joined another server, and it sent you on to this one without "
+           "asking. Join this one from the server list instead";
+  }
+
+  join_proof_senders.add(xuid);
+  return {};
+}
+
+bool is_connected(const game::net::netadr_t &target) {
+  bool connected = false;
+  game::foreach_connected_client([&](const game::sv::client_s &client) {
+    connected |= network::are_addresses_equal(client.address, target);
+  });
+  return connected;
+}
+
 void dispatch_connect_packet(const game::net::netadr_t &target,
                              const std::string &data,
                              game::LocalClientNum_t client_num) {
+  // Checking a signature is slow, and anyone can send one
+  static utils::rate_limiter limiter{0.5, 6.0};
+  if (network::is_ip_address(target) && !limiter.allow(target.addr)) {
+    return;
+  }
+
   utils::byte_buffer buffer(data);
 
   utils::cryptography::ecc::key key{};
@@ -654,11 +767,13 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
   std::string signature_serialized_str = buffer.read_string();
   key.deserialize(&key_ser);
 
-  challenge_t challenge = {0};
-  if (!find_challenge(target, key, challenge) ||
-      !utils::cryptography::ecc::verify_message<CHALLENGE_LENGTH>(
-          key, challenge, signature_serialized_str)) {
-
+  const std::vector<std::string> challenges = find_challenges(target, key);
+  const auto challenge =
+      std::ranges::find_if(challenges, [&](const std::string &candidate) {
+        return utils::cryptography::ecc::verify_message(
+            key, candidate, signature_serialized_str);
+      });
+  if (challenge == challenges.end()) {
     network::send(target, "error", "Bad signature");
     return;
   }
@@ -670,6 +785,13 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
       buffer.get_remaining_size() > 0
           ? bans::open_hardware_id(buffer.read_string())
           : std::nullopt;
+  std::optional<join_proof> proof{};
+  if (buffer.get_remaining_size() > 0) {
+    std::string server_ip = buffer.read_string();
+    proof = join_proof{std::move(server_ip), buffer.read_string()};
+  }
+  const std::string password_proof =
+      buffer.get_remaining_size() > 0 ? buffer.read_string() : std::string{};
   const command::params_sv params(connect_data);
 
   if (params.size() < 2) {
@@ -679,7 +801,6 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
   const std::unique_lock<std::recursive_mutex> _ =
       profile_infos::acquire_profile_lock();
 
-  const utils::info_string info_string(params[1]);
   const std::optional<game::XUID> claimed_xuid = read_xuid(params[1]);
   const game::XUID xuid = claimed_xuid.value_or(0);
   if (!claimed_xuid || xuid != key.get_hash()) {
@@ -687,7 +808,28 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
     return;
   }
 
-  const std::string name = info_string.get("name");
+  const std::string proof_refusal =
+      check_join_proof(target, key, xuid, *challenge, proof);
+  if (!proof_refusal.empty()) {
+    network::send(target, "error", proof_refusal);
+    return;
+  }
+
+  // Our own players, whose packets stay inside this process, need no password
+  if (network::is_ip_address(target) &&
+      !network_password::is_right_proof(*challenge, password_proof)) {
+    network::send(target, "error",
+                  password_proof.empty()
+                      ? "This server needs a network password. Set "
+                        "net_password, and update " BRAND_NAME " if that "
+                        "doesn't help"
+                      : "Network password mismatch.");
+    return;
+  }
+
+  // Read like the ID, so the game can't find another name than the one checked
+  const std::string name =
+      utils::info_string::find_only(params[1], "name").value_or("");
 
   if (name.empty() || std::ranges::any_of(name, is_invalid_char)) {
     network::send(target, "error", "Bad name");
@@ -701,9 +843,16 @@ void dispatch_connect_packet(const game::net::netadr_t &target,
   }
   bans::remember_player(xuid, hardware_id);
 
-  profile_infos::add_and_distribute_profile_info(target, xuid, info);
+  // The game looks for the profile while it lets the player in
+  profile_infos::add_profile_info(xuid, info);
 
   game::sv::SV_DirectConnect(target);
+  // Only a player the game let in gets everyone's profiles, and has theirs
+  // sent to everyone. It also refuses for a wrong password or a full server
+  if (!is_connected(target)) {
+    return;
+  }
+  profile_infos::distribute_profile_info(target, xuid, info);
   if (check_connected_xuids(target, xuid)) {
     handle_new_player(target);
   }
@@ -858,8 +1007,6 @@ struct component final : generic_component {
   DEFINE_COMPONENT_NAME("auth");
 
   void post_unpack() override {
-    scheduler::loop(evict_stale_challenges, scheduler::pipeline::async, 5min);
-
     // Skip connect handler
     utils::hook::set<uint8_t>(game::select(0x1421F73CA, 0x14053714A), 0xEB);
     network::on("connect", handle_connect_packet_fragment);
@@ -876,6 +1023,12 @@ struct component final : generic_component {
         [] {
           password = game::register_dvar_string(
               "password", "", game::dvarFlags_e::USERINFO, "password");
+          sv_join_proof = game::register_dvar_int(
+              "sv_joinProof", PROOF_ONCE_SENT, PROOF_OFF, PROOF_REQUIRE,
+              game::dvarFlags_e::NONE,
+              "Whether players must show that this is the server they meant "
+              "to join. 0: never, 1: players whose client did so before, 2: "
+              "everyone, which keeps older clients out");
         },
         scheduler::pipeline::main);
 

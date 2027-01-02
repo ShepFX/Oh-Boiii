@@ -11,6 +11,7 @@
 #include <utils/concurrency.hpp>
 #include <utils/hook.hpp>
 #include <utils/properties.hpp>
+#include <utils/rate_limiter.hpp>
 
 #include <steam/steam.hpp>
 #include <utils/io.hpp>
@@ -272,12 +273,9 @@ void distribute_profile_infos_to_user(const game::net::netadr_t &addr) {
   }
 }
 
-void add_and_distribute_profile_info(const game::net::netadr_t &addr,
-                                     const game::XUID xuid,
-                                     const profile_info &info) {
+void distribute_profile_info(const game::net::netadr_t &addr,
+                             const game::XUID xuid, const profile_info &info) {
   distribute_profile_infos_to_user(addr);
-
-  add_profile_info(xuid, info);
   distribute_profile_info(xuid, info);
 }
 
@@ -351,7 +349,10 @@ struct component final : generic_component {
     network::on("profileInfoRequest", [](const game::net::netadr_t &address,
                                          const network::data_view &data,
                                          game::LocalClientNum_t) {
-      if (!game::server_running() || !is_connected_client(address)) {
+      // Each answer is far larger than the packet that asks for it
+      static utils::rate_limiter limiter{0.5, 4.0};
+      if (!game::server_running() || !is_connected_client(address) ||
+          !limiter.allow(address.addr)) {
         return;
       }
 
