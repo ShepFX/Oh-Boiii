@@ -534,6 +534,28 @@ std::filesystem::path create_empty_folder() {
   return folder;
 }
 
+bool has_content(const HANDLE file, const std::string &expected) {
+  LARGE_INTEGER size{};
+  if (expected.empty() || GetFileSizeEx(file, &size) == FALSE ||
+      static_cast<uint64_t>(size.QuadPart) != expected.size()) {
+    return false;
+  }
+  std::string content(expected.size(), '\0');
+  size_t offset = 0;
+  while (offset < content.size()) {
+    DWORD read = 0;
+    const DWORD wanted = static_cast<DWORD>(
+        std::min<size_t>(content.size() - offset, 1024 * 1024));
+    if (ReadFile(file, content.data() + offset, wanted, &read, nullptr) ==
+            FALSE ||
+        read == 0) {
+      return false;
+    }
+    offset += read;
+  }
+  return content == expected;
+}
+
 // Only the file swap gets admin rights. The game itself keeps running without
 // them.
 void install_supported_client_binary_as_admin(
@@ -552,6 +574,24 @@ void install_supported_client_binary_as_admin(
       FALSE) {
     throw std::runtime_error("Oh-Boiii couldn't copy itself to " +
                              folder.string());
+  }
+
+  // Another program of this user could swap the copy while Windows asks for
+  // admin rights. Without write and delete sharing it can't be changed,
+  // replaced or renamed for as long as this stays open.
+  const HANDLE locked_installer =
+      CreateFileW(installer.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (locked_installer == INVALID_HANDLE_VALUE) {
+    throw std::runtime_error("Oh-Boiii couldn't open its copy in " +
+                             folder.string());
+  }
+  const auto unlock_installer =
+      gsl_lite::finally([locked_installer] { CloseHandle(locked_installer); });
+  if (!has_content(locked_installer, utils::io::read_file(self))) {
+    throw std::runtime_error("The copy of Oh-Boiii in " + folder.string() +
+                             " was changed by another program.\n\nYour own "
+                             "BlackOps3.exe was not changed.");
   }
   const std::wstring game_folder = std::filesystem::current_path().wstring();
   const std::wstring arguments =

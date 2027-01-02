@@ -335,6 +335,23 @@
     return /^https?:\/\/[^\s"'<>\\]+$/i.test(url) ? url : "";
   }
 
+  // Loading a picture tells its host who's looking, so only Steam's own
+  // hosts get to show one
+  var STEAM_IMAGE_HOSTS =
+    /^(?:steamuserimages-a\.akamaihd\.net|steamcdn-a\.akamaihd\.net|images\.steamusercontent\.com|(?:[a-z0-9-]+\.)+steamstatic\.com)$/;
+
+  function steamImageUrl(url) {
+    var match = /^https:\/\/([^\/?#:@]+)(?=[\/?#]|$)(\/[^?#]*)?/i.exec(url);
+    if (!match) return "";
+    var host = match[1].toLowerCase();
+    var path = match[2] || "/";
+    var community =
+      host === "steamcommunity.com" &&
+      /^\/(?:economy\/image|public\/images)\//.test(path) &&
+      path.indexOf("..") < 0;
+    return community || STEAM_IMAGE_HOSTS.test(host) ? url : "";
+  }
+
   function createLink(url, text) {
     var link = createNode("a", "bb-link", text ? [text] : []);
     link.href = url;
@@ -436,13 +453,15 @@
         addText(takeUntilClose(tag) || "");
       } else if (tag === "img") {
         var source = webUrl(takeUntilClose(tag));
-        if (source) {
+        if (steamImageUrl(source)) {
           var image = createNode("img", "bb-img");
           image.onerror = function () {
             this.style.display = "none";
           };
-          image.src = source;
+          image.src = steamImageUrl(source);
           top().appendChild(image);
+        } else if (source) {
+          top().appendChild(createLink(source, "[Image]"));
         }
       } else if (tag === "previewyoutube") {
         takeUntilClose(tag);

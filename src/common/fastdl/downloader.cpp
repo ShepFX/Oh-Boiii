@@ -51,6 +51,100 @@ std::string to_utf8(const std::filesystem::path &path) {
   return {text.begin(), text.end()};
 }
 
+uint64_t add_capped(const uint64_t a, const uint64_t b) {
+  return b > UINT64_MAX - a ? UINT64_MAX : a + b;
+}
+
+// A link or junction can lead out of the folder, so those don't count
+bool is_plain_directory(const std::filesystem::path &path) {
+#ifdef _WIN32
+  const DWORD attributes = GetFileAttributesW(path.c_str());
+  return attributes != INVALID_FILE_ATTRIBUTES &&
+         (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+         (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+#else
+  std::error_code ec;
+  return std::filesystem::is_directory(
+      std::filesystem::symlink_status(path, ec));
+#endif
+}
+
+bool is_ascii(const std::string_view text) {
+  return std::ranges::all_of(
+      text, [](const char c) { return static_cast<unsigned char>(c) < 0x80; });
+}
+
+// What a content folder has to hold, and nothing else
+struct listed_files {
+  std::filesystem::path folder;
+  std::vector<std::filesystem::path> paths;
+  // Relative to the folder, in lower case with forward slashes
+  std::unordered_set<std::string> files;
+  std::unordered_set<std::string> folders;
+
+  static std::string key_of(const std::filesystem::path &relative) {
+    return utils::string::to_lower(to_utf8(relative));
+  }
+
+  void add(const std::filesystem::path &path) {
+    std::filesystem::path relative = path.lexically_relative(this->folder);
+    this->paths.push_back(path);
+    this->files.insert(key_of(relative));
+    for (relative = relative.parent_path(); !relative.empty();
+         relative = relative.parent_path()) {
+      this->folders.insert(key_of(relative));
+    }
+  }
+
+  // Windows ignores the case of more letters than to_lower knows. Also true
+  // for a folder that holds a listed file.
+  bool has_by_other_name(const std::filesystem::path &path) const {
+    return std::ranges::any_of(this->paths, [&](std::filesystem::path listed) {
+      for (; listed != this->folder && listed.has_relative_path();
+           listed = listed.parent_path()) {
+        std::error_code ec;
+        if (std::filesystem::equivalent(listed, path, ec) && !ec) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  // Adds what isn't listed, with the contents of a folder before the folder
+  void find_others(const std::filesystem::path &in, const std::string &prefix,
+                   const bool all, std::vector<std::filesystem::path> &others,
+                   const std::stop_token &stop) const {
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(in, ec), end; !ec && it != end;
+         it.increment(ec)) {
+      if (stop.stop_requested()) {
+        throw cancelled{};
+      }
+      const std::filesystem::path &path = it->path();
+      const std::string key = prefix + key_of(path.filename());
+      const bool is_folder = is_plain_directory(path);
+      bool keep = !all && this->files.contains(key);
+      bool look_inside = !all && this->folders.contains(key);
+      if (!all && !keep && !look_inside && !is_ascii(key) &&
+          this->has_by_other_name(path)) {
+        keep = !is_folder;
+        look_inside = is_folder;
+      }
+      if (keep) {
+        continue;
+      }
+      if (is_folder) {
+        this->find_others(path, key + "/", !look_inside, others, stop);
+      }
+      // A link that a listed file is reached through stays
+      if (!look_inside) {
+        others.push_back(path);
+      }
+    }
+  }
+};
+
 struct response {
   bool completed{};
   bool rejected_by_sink{};
@@ -214,19 +308,27 @@ public:
     for (const std::vector<pending_file> &files : pending) {
       all.insert(all.end(), files.begin(), files.end());
     }
-    if (all.empty()) {
-      return results;
+    if (!all.empty()) {
+      for (const pending_file &entry : all) {
+        ++this->uses_[entry.file->sha1];
+      }
+      this->confirm_libraries(all);
+      this->fetch(all);
+      this->check_contents(all);
     }
-
-    for (const pending_file &entry : all) {
-      ++this->uses_[entry.file->sha1];
-    }
-    this->confirm_libraries(all);
-    this->fetch(all);
-    this->check_contents(all);
     for (size_t i = 0; i < results.size(); ++i) {
+      if (!results[i].available) {
+        continue;
+      }
       if (!pending[i].empty()) {
         this->install(pending[i], results[i].folder);
+        results[i].changed = true;
+      }
+      // Another server may have left files here that this one doesn't have.
+      // The player's own folders are theirs to fill.
+      if (is_same_folder(results[i].folder, this->request_.items[i].target) &&
+          this->remove_others(results[i].folder, sources[i],
+                              pending[i].empty())) {
         results[i].changed = true;
       }
     }
@@ -251,6 +353,12 @@ private:
   std::unordered_set<std::string> unreachable_;
   // How many files still have to be installed from each staged one
   std::unordered_map<std::string, size_t> uses_;
+
+  static bool is_same_folder(const std::filesystem::path &a,
+                             const std::filesystem::path &b) {
+    std::error_code ec;
+    return a == b || (std::filesystem::equivalent(a, b, ec) && !ec);
+  }
 
   void report() const {
     if (this->request_.report) {
@@ -433,16 +541,42 @@ private:
     for (const pending_file &entry : files) {
       const uintmax_t staged =
           std::filesystem::file_size(this->staged_path(*entry.file), ec);
-      needed += entry.file->size -
-                (ec ? 0 : std::min<uint64_t>(staged, entry.file->size));
+      needed = add_capped(
+          needed, entry.file->size -
+                      (ec ? 0 : std::min<uint64_t>(staged, entry.file->size)));
     }
-    const std::filesystem::space_info space =
+    std::filesystem::space_info space =
         std::filesystem::space(this->request_.staging, ec);
+    if (!ec && space.available < needed) {
+      // What other downloads left unfinished is the first to go
+      this->remove_other_parts(files);
+      space = std::filesystem::space(this->request_.staging, ec);
+    }
     if (!ec && space.available < needed) {
       throw failure{std::format(
           "Not enough disk space. Free up another {:.1f} GB and try again.",
           static_cast<double>(needed - space.available) /
               (1024.0 * 1024.0 * 1024.0))};
+    }
+  }
+
+  void remove_other_parts(const std::vector<pending_file> &files) const {
+    std::unordered_set<std::string> used;
+    for (const pending_file &entry : files) {
+      used.insert(to_utf8(this->staged_path(*entry.file).filename()));
+    }
+    std::vector<std::filesystem::path> others;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(this->request_.staging, ec),
+         end;
+         !ec && it != end; it.increment(ec)) {
+      if (it->path().extension() == ".part" &&
+          !used.contains(to_utf8(it->path().filename()))) {
+        others.push_back(it->path());
+      }
+    }
+    for (const std::filesystem::path &path : others) {
+      std::filesystem::remove(path, ec);
     }
   }
 
@@ -662,13 +796,47 @@ private:
     }
   }
 
-  void install(const std::vector<pending_file> &files,
-               const std::filesystem::path &folder) {
+  void release(const std::filesystem::path &folder) {
     this->report(download_phase::installing);
     if (this->request_.release_folder &&
         !this->request_.release_folder(folder)) {
       throw failure{"The files are still in use by the game."};
     }
+  }
+
+  // Leaves the folder with the server's files only. Returns whether there was
+  // anything else.
+  bool remove_others(const std::filesystem::path &folder, const source &from,
+                     const bool still_in_use) {
+    listed_files listed{
+        .folder = folder, .paths = {}, .files = {}, .folders = {}};
+    for (const content_file &file : from.files) {
+      listed.add(find_file(folder, file.name));
+    }
+    std::vector<std::filesystem::path> others;
+    listed.find_others(folder, {}, false, others, this->stop_);
+    if (others.empty()) {
+      return false;
+    }
+    if (still_in_use) {
+      this->release(folder);
+    }
+    for (const std::filesystem::path &path : others) {
+      std::error_code ec;
+      // Doesn't follow a link, and only takes a folder that's empty
+      std::filesystem::remove(path, ec);
+      if (ec) {
+        throw failure{"Could not remove " + to_utf8(path) +
+                      ", which isn't one of the server's files. Is it open in "
+                      "another program?"};
+      }
+    }
+    return true;
+  }
+
+  void install(const std::vector<pending_file> &files,
+               const std::filesystem::path &folder) {
+    this->release(folder);
 
     for (const pending_file &entry : files) {
       std::error_code ec;

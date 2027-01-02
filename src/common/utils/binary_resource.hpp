@@ -7,7 +7,8 @@ class binary_resource {
 public:
   binary_resource(int id, std::string file);
 
-  std::string get_extracted_file(bool fatal_if_overwrite_fails = false);
+  // The file has the resource's content, and keeps it while the process runs
+  std::string get_extracted_file();
   const std::string &get_data() const;
 
 private:

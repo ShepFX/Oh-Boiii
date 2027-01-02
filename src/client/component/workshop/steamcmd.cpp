@@ -2,6 +2,7 @@
 
 #include "steamcmd.hpp"
 
+#include <fastdl/content.hpp>
 #include <utils/compression.hpp>
 #include <utils/http.hpp>
 #include <utils/io.hpp>
@@ -65,7 +66,7 @@ process::~process() {
 bool process::start(const std::string_view &args) {
   if (!wine_) {
     std::string command =
-        std::format("\"{}/steacmd.exe\" {}", dir_.string(), args);
+        std::format("\"{}/steamcmd.exe\" {}", dir_.string(), args);
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     return CreateProcessA(nullptr, command.data(), nullptr, nullptr, FALSE,
@@ -282,7 +283,10 @@ bool ensure_installed(
     }
     try {
       for (const auto &[name, data] : utils::compression::zip::extract(*zip)) {
-        utils::io::write_file((dir / name).string(), data, false);
+        // A name in a zip can point anywhere
+        if (fastdl::is_safe_name(name)) {
+          utils::io::write_file((dir / name).string(), data, false);
+        }
       }
     } catch (const std::exception &) {
     }

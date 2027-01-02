@@ -97,9 +97,12 @@ bool share(const shared_folder &folder, hash_cache &hashes,
   std::set<std::string> skipped;
   std::vector<local_file> files = list_files(folder.root, skipped);
   if (files.empty()) {
-    if (server.withdraw(manifest_name)) {
+    if (server.withdraw(manifest_name) || !state.manifest.empty()) {
       printf("[ FastDL ] %s has no files that players can download\n",
              folder.remote_path.c_str());
+    }
+    if (!std::exchange(state.manifest, {}).empty()) {
+      server.publish_folder(folder.remote_path, {});
     }
     return true;
   }
@@ -150,14 +153,17 @@ bool share(const shared_folder &folder, hash_cache &hashes,
   state.failures = 0;
 
   std::string json = write_manifest(manifest);
-  if (json != state.manifest) {
+  if (json != state.manifest || !server.is_published(manifest_name)) {
+    // Replaces what was shared before, so a file that's gone or renamed can't
+    // be downloaded any more
+    std::unordered_map<std::string, utils::http::hosted_file> published;
     for (const local_file &file : files) {
-      server.publish(
-          folder.remote_path + "/" + file.info.name,
-          {.path = file.path, .content = {}, .size = file.info.size});
+      published[file.info.name] = {
+          .path = file.path, .content = {}, .size = file.info.size};
     }
-    server.publish(manifest_name,
-                   {.path = {}, .content = json, .size = json.size()});
+    published["manifest.json"] = {
+        .path = {}, .content = json, .size = json.size()};
+    server.publish_folder(folder.remote_path, std::move(published));
     printf("[ FastDL ] %s is ready for players to download\n",
            folder.remote_path.c_str());
     state.manifest = std::move(json);
@@ -211,6 +217,19 @@ void work(const std::stop_token &stop) {
       for (const shared_folder &folder : current) {
         retry |= !share(folder, hashes, stop, states[folder.remote_path]);
       }
+    }
+    {
+      // What's no longer loaded isn't shared any longer. The list can have
+      // changed in the meantime, and the newest one has its announcements.
+      const std::lock_guard lock(folders_mutex);
+      std::vector<std::string> shared;
+      for (const shared_folder &folder : folders) {
+        shared.push_back(folder.remote_path);
+      }
+      server.keep_folders(shared);
+      std::erase_if(states, [&shared](const auto &state) {
+        return std::ranges::find(shared, state.first) == shared.end();
+      });
     }
     if (write) {
       if (current.empty()) {

@@ -106,6 +106,19 @@ bool valid_bind_command(const std::string &command) {
          command.find_first_of("\r\n\"") == std::string::npos;
 }
 
+// For a value that's written between quotes on a line of its own
+bool valid_config_value(const std::string &value) {
+  return value.size() <= 512 &&
+         value.find_first_of("\r\n\"") == std::string::npos;
+}
+
+bool valid_config_key(const std::string &key) {
+  return !key.empty() && key.size() <= 64 &&
+         std::all_of(key.begin(), key.end(), [](const uint8_t c) {
+           return std::isalnum(c) || c == '_';
+         });
+}
+
 bool write_launcher_binds(const std::map<std::string, std::string> &binds) {
   std::error_code ec;
   std::filesystem::create_directories(get_binds_file().parent_path(), ec);
@@ -1484,13 +1497,24 @@ bool restore_profile(const std::filesystem::path &backup) {
   for (const auto &[name, contents] : files) {
     const std::filesystem::path relative =
         std::filesystem::path(name).lexically_normal();
-    // Reject entries that would land outside the profile folder
+    // Reject entries that would land outside the profile folder. "\name" has
+    // no drive but still starts at the root of one.
     if (relative.empty() || relative.is_absolute() ||
-        relative.has_root_name() || *relative.begin() == "..") {
+        relative.has_root_name() || relative.has_root_directory() ||
+        name.find(':') != std::string::npos ||
+        std::any_of(
+            relative.begin(), relative.end(),
+            [](const std::filesystem::path &part) { return part == ".."; })) {
       std::filesystem::remove_all(staging, ec);
       return false;
     }
     const std::filesystem::path target = staging / relative;
+    const std::filesystem::path inside =
+        target.lexically_normal().lexically_relative(staging);
+    if (inside.empty() || *inside.begin() == "..") {
+      std::filesystem::remove_all(staging, ec);
+      return false;
+    }
     std::filesystem::create_directories(target.parent_path(), ec);
     if (!utils::io::write_file(
             target.string(),
@@ -2464,6 +2488,10 @@ bool run() {
             else
               dvar_name = key; // workshop_retry_attempts, workshop_timeout
 
+            // A quote or a new line would start another command
+            if (!valid_config_value(value))
+              return CComVariant("invalid");
+
             const std::filesystem::path cfg_path = std::filesystem::path(cwd) /
                                                    "boiii_players" / "user" /
                                                    "config.cfg";
@@ -2520,6 +2548,10 @@ bool run() {
                                   std::string(sb.GetString(), sb.GetSize()));
             return CComVariant("ok");
           }
+
+          // Anything else could add lines and sections of its own
+          if (!valid_config_key(key) || !valid_config_value(value))
+            return CComVariant("invalid");
 
           const std::filesystem::path config_path =
               std::filesystem::path(cwd) / "boiii_players" / "config.ini";

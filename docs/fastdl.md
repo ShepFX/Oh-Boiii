@@ -70,6 +70,9 @@ Players get the files from the game server if the web server doesn't have them.
   and `fastdl/usermaps` in the game's folder. If you have another version of the
   same mod or map, the server's is only used for that server. A mod that's still
   loaded after you leave stays the server's version until you unload it.
+- A folder in `fastdl` holds the files of the server you last joined with it,
+  and nothing else. Files that server doesn't have are removed, so what one
+  server sent is never loaded on another.
 - A download that stops, for whatever reason, continues where it was the next
   time you join.
 - If a mod has DLLs, you're asked first, as those can do anything on your PC.

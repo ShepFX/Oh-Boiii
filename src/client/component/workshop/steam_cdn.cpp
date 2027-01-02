@@ -2,6 +2,7 @@
 
 #include "workshop.hpp"
 
+#include <fastdl/content.hpp>
 #include <utils/cryptography.hpp>
 #include <utils/http.hpp>
 #include <utils/io.hpp>
@@ -40,6 +41,8 @@ constexpr uint32_t MANIFEST_END_MAGIC = 0x32C415ABu;
 constexpr uint32_t DIR_FLAG = 64;
 constexpr unsigned MAX_WORKERS = 8;
 constexpr int CHUNK_ATTEMPTS = 10;
+constexpr int MAX_COLLECTION_DEPTH = 4;
+constexpr size_t MAX_COLLECTION_ITEMS = 1000;
 
 struct context {
   const download_job &job;
@@ -969,13 +972,16 @@ std::string with_token(const std::string_view &url,
 }
 
 bool is_safe_relative(const std::string_view &name) {
-  if (name.empty() || name.size() > 240 || name[0] == '/' || name[0] == '\\' ||
-      name.find(':') != std::string::npos)
+  if (name.empty() || name.size() > 240)
     return false;
-  for (const std::filesystem::path &segment : std::filesystem::path(name)) {
-    if (segment == "." || segment == ".." || segment.empty()) {
+  // Steam's lists use either slash. Each part also has to be a name that
+  // Windows takes as it is, unlike "con" or one that ends with a dot.
+  size_t start = 0;
+  while (start <= name.size()) {
+    const size_t end = std::min(name.find_first_of("/\\", start), name.size());
+    if (!fastdl::is_safe_name(name.substr(start, end - start)))
       return false;
-    }
+    start = end + 1;
   }
   return true;
 }
@@ -1018,7 +1024,9 @@ bool fetch_chunk(CURL *curl, const context &ctx, const chunk_info &chunk,
           curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) ==
               CURLE_OK &&
           status == 200 &&
-          decode_chunk(key, transfer.body, chunk.crc, chunk.original, plain)) {
+          decode_chunk(key, transfer.body, chunk.crc, chunk.original, plain) &&
+          // A chunk is named after the SHA-1 of its content
+          utils::cryptography::sha1::compute(plain) == chunk.sha) {
         return true;
       }
     }
@@ -1285,8 +1293,16 @@ bool download_content(steam3 &steam, const context &ctx, uint64_t hcontent,
   return write_files(ctx, files, destination, key, hosts, depot, token);
 }
 
+// A collection can hold collections, also itself
 bool download_pubfile(steam3 &steam, const context &ctx, uint64_t id,
-                      const std::filesystem::path &destination) {
+                      const std::filesystem::path &destination,
+                      std::unordered_set<uint64_t> &visited,
+                      const int depth = 0) {
+  if (depth > MAX_COLLECTION_DEPTH || visited.size() >= MAX_COLLECTION_ITEMS)
+    return false;
+  if (!visited.insert(id).second)
+    return true;
+
   pubfile_info info{};
   if (!steam.get_details(id, info)) {
     printf("[ Workshop ] Item %llu has no downloadable content\n",
@@ -1296,7 +1312,8 @@ bool download_pubfile(steam3 &steam, const context &ctx, uint64_t id,
 
   if (info.file_type == 2 && !info.children.empty()) {
     return std::ranges::all_of(info.children, [&](uint64_t child) {
-      return download_pubfile(steam, ctx, child, destination);
+      return download_pubfile(steam, ctx, child, destination, visited,
+                              depth + 1);
     });
   }
 
@@ -1323,7 +1340,9 @@ bool download_from_steam(const std::string_view &workshop_id,
       std::unordered_set<std::wstring> expected;
       const context ctx{job, progress, expected};
       steam3 steam(ctx);
-      if (!steam.connect() || !download_pubfile(steam, ctx, id, destination))
+      std::unordered_set<uint64_t> visited;
+      if (!steam.connect() ||
+          !download_pubfile(steam, ctx, id, destination, visited))
         return false;
       remove_leftovers(ctx, destination);
       return true;

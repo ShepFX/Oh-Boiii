@@ -12,12 +12,21 @@
 namespace utils::http {
 namespace {
 constexpr size_t MAX_CONNECTIONS = 64;
-constexpr size_t MAX_CONNECTIONS_PER_ADDRESS = 8;
+// A player needs one. More are for those who share an address.
+constexpr size_t MAX_CONNECTIONS_PER_ADDRESS = 4;
 constexpr size_t MAX_HEADER_SIZE = 8 * 1024;
 constexpr size_t CHUNK_SIZE = 64 * 1024;
 constexpr DWORD RECEIVE_TIMEOUT_MS = 15'000;
 constexpr DWORD SEND_TIMEOUT_MS = 30'000;
 constexpr std::chrono::seconds HEADER_DEADLINE{15};
+// A client that takes less than this for this long is holding up a connection
+// somebody else could use
+constexpr uint64_t MIN_BYTES_PER_SECOND = 16 * 1024;
+constexpr std::chrono::seconds SLOW_CLIENT_DEADLINE{20};
+// What was sent quickly only makes up for so much waiting afterwards
+constexpr uint64_t MAX_SEND_CREDIT =
+    2 * MIN_BYTES_PER_SECOND *
+    static_cast<uint64_t>(SLOW_CLIENT_DEADLINE.count());
 
 struct byte_range {
   uint64_t first{};
@@ -201,10 +210,40 @@ void file_server::stop() {
   WSACleanup();
 }
 
-void file_server::publish(std::string name, hosted_file file) {
-  auto entry = std::make_shared<const hosted_file>(std::move(file));
+void file_server::publish_folder(
+    const std::string &folder,
+    std::unordered_map<std::string, hosted_file> files) {
+  const std::string prefix = folder + "/";
+  std::unordered_map<std::string, std::shared_ptr<const hosted_file>> entries;
+  for (auto &[name, file] : files) {
+    entries[prefix + name] =
+        std::make_shared<const hosted_file>(std::move(file));
+  }
+
   const std::scoped_lock lock(this->files_mutex_);
-  this->files_[std::move(name)] = std::move(entry);
+  std::erase_if(this->files_, [&prefix](const auto &entry) {
+    return entry.first.starts_with(prefix);
+  });
+  for (auto &[name, entry] : entries) {
+    this->files_[name] = std::move(entry);
+  }
+}
+
+void file_server::keep_folders(const std::vector<std::string> &folders) {
+  const std::scoped_lock lock(this->files_mutex_);
+  std::erase_if(this->files_, [&folders](const auto &entry) {
+    return std::ranges::none_of(folders, [&entry](const std::string &folder) {
+      return entry.first.size() > folder.size() &&
+             entry.first.starts_with(folder) &&
+             entry.first[folder.size()] == '/';
+    });
+  });
+}
+
+bool file_server::is_published(const std::string &name) {
+  const std::scoped_lock lock(this->files_mutex_);
+  const auto entry = this->files_.find(name);
+  return entry != this->files_.end() && entry->second;
 }
 
 void file_server::announce(const std::string &name) {
@@ -244,6 +283,19 @@ void file_server::accept_connections() {
     });
 
     const uint32_t remote = address.sin_addr.s_addr;
+    if (this->connections_.size() >= MAX_CONNECTIONS) {
+      // The one that has been open longest without asking for anything. It
+      // can connect again when it wants more.
+      const auto idle = std::ranges::find_if(
+          this->connections_,
+          [](const connection &client) { return client.idle.load(); });
+      if (idle != this->connections_.end()) {
+        shutdown(idle->socket, SD_BOTH);
+        idle->thread.join();
+        closesocket(idle->socket);
+        this->connections_.erase(idle);
+      }
+    }
     if (this->connections_.size() >= MAX_CONNECTIONS ||
         std::ranges::count(this->connections_, remote, &connection::address) >=
             static_cast<ptrdiff_t>(MAX_CONNECTIONS_PER_ADDRESS)) {
@@ -283,6 +335,7 @@ void file_server::serve(connection &client) {
   std::string buffer;
   while (this->running_) {
     const auto deadline = std::chrono::steady_clock::now() + HEADER_DEADLINE;
+    client.idle = buffer.empty();
     size_t header_end{};
     while ((header_end = buffer.find("\r\n\r\n")) == std::string::npos) {
       if (buffer.size() > MAX_HEADER_SIZE ||
@@ -294,6 +347,7 @@ void file_server::serve(connection &client) {
       if (received <= 0) {
         return;
       }
+      client.idle = false;
       buffer.append(chunk, static_cast<size_t>(received));
     }
 
@@ -344,17 +398,17 @@ void file_server::serve(connection &client) {
       }
     }
 
-    if (!this->respond(client.socket, parsed) || !parsed.keep_alive) {
+    if (!this->respond(client, parsed) || !parsed.keep_alive) {
       return;
     }
   }
 }
 
-bool file_server::respond(const socket_t socket, const request &request) {
+bool file_server::respond(connection &client, const request &request) {
   const bool head = request.method == "HEAD";
   if (!head && request.method != "GET") {
     // The request may have a body, so the connection can't be reused
-    this->send_all(socket, make_header("405 Method Not Allowed", 0,
+    this->send_all(client, make_header("405 Method Not Allowed", 0,
                                        "Allow: GET, HEAD\r\n", false));
     return false;
   }
@@ -371,10 +425,10 @@ bool file_server::respond(const socket_t socket, const request &request) {
   }
   if (!known) {
     return this->send_all(
-        socket, make_header("404 Not Found", 0, "", request.keep_alive));
+        client, make_header("404 Not Found", 0, "", request.keep_alive));
   }
   if (!file) {
-    return this->send_all(socket, make_header("503 Service Unavailable", 0,
+    return this->send_all(client, make_header("503 Service Unavailable", 0,
                                               "Retry-After: 2\r\n",
                                               request.keep_alive));
   }
@@ -382,7 +436,7 @@ bool file_server::respond(const socket_t socket, const request &request) {
   byte_range range{0, file->size};
   const range_result result = parse_range(request.range, file->size, range);
   if (result == range_result::unsatisfiable) {
-    return this->send_all(socket,
+    return this->send_all(client,
                           make_header("416 Range Not Satisfiable", 0,
                                       "Content-Range: bytes */" +
                                           std::to_string(file->size) + "\r\n",
@@ -400,21 +454,21 @@ bool file_server::respond(const socket_t socket, const request &request) {
 
   std::string header =
       make_header(status, range.length, extra, request.keep_alive);
-  return head ? this->send_all(socket, header)
-              : this->send_file(socket, std::move(header), *file, range.first,
+  return head ? this->send_all(client, header)
+              : this->send_file(client, std::move(header), *file, range.first,
                                 range.length);
 }
 
 // The header goes out together with the start of the file, so a small file fits
 // in one packet
-bool file_server::send_file(const socket_t socket, std::string header,
+bool file_server::send_file(connection &client, std::string header,
                             const hosted_file &file, const uint64_t first,
                             uint64_t length) {
   if (file.path.empty()) {
     this->wait_for_bandwidth(static_cast<size_t>(length));
     header.append(file.content, static_cast<size_t>(first),
                   static_cast<size_t>(length));
-    return this->send_all(socket, header);
+    return this->send_all(client, header);
   }
 
   std::ifstream stream(file.path, std::ios::binary);
@@ -433,7 +487,7 @@ bool file_server::send_file(const socket_t socket, std::string header,
       return false;
     }
     this->wait_for_bandwidth(wanted);
-    if (!this->send_all(socket, chunk)) {
+    if (!this->send_all(client, chunk)) {
       return false;
     }
     chunk.clear();
@@ -442,15 +496,33 @@ bool file_server::send_file(const socket_t socket, std::string header,
   return length == 0;
 }
 
-bool file_server::send_all(const socket_t socket, std::string_view data) {
+bool file_server::send_all(connection &client, std::string_view data) {
   while (!data.empty()) {
+    const auto started = std::chrono::steady_clock::now();
     const int sent =
-        send(socket, data.data(),
+        send(client.socket, data.data(),
              static_cast<int>(std::min<size_t>(data.size(), CHUNK_SIZE)), 0);
     if (sent <= 0) {
       return false;
     }
     data.remove_prefix(static_cast<size_t>(sent));
+
+    // The timeout of send starts over with every call, so a client could take
+    // days for one file. Only the time send was held up counts, which leaves
+    // out the rate limit and small files.
+    client.send_time += std::chrono::steady_clock::now() - started;
+    client.sent = std::min<uint64_t>(client.sent + static_cast<uint64_t>(sent),
+                                     MAX_SEND_CREDIT);
+    if (client.send_time >= SLOW_CLIENT_DEADLINE) {
+      const double seconds =
+          std::chrono::duration<double>(client.send_time).count();
+      if (static_cast<double>(client.sent) <
+          seconds * static_cast<double>(MIN_BYTES_PER_SECOND)) {
+        return false;
+      }
+      client.send_time = {};
+      client.sent = 0;
+    }
   }
   return true;
 }

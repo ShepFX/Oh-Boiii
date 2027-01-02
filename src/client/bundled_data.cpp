@@ -49,6 +49,12 @@ std::vector<entry> parse(std::string_view blob) {
   return entries;
 }
 
+// The launcher's page can start programs and change settings, so it has to
+// be the one from the exe. The scripts are there for players to change.
+bool is_launcher_file(const std::string_view name) {
+  return name.starts_with("launcher/") || name.starts_with("launcher\\");
+}
+
 void migrate_boiii_user_folder() {
   // Keeps the player's identity and settings when coming from boiii
   const std::filesystem::path target = game::get_appdata_path() / "user";
@@ -86,7 +92,12 @@ void install() {
   std::vector<std::string> installed = utils::string::split(state, '\n');
   const bool same_version = !installed.empty() && installed[0] == version;
   if (same_version && std::ranges::all_of(entries, [&](const entry &item) {
-        return utils::io::file_exists(folder / item.name);
+        if (!is_launcher_file(item.name)) {
+          return utils::io::file_exists(folder / item.name);
+        }
+        std::string existing;
+        return utils::io::read_file(folder / item.name, &existing) &&
+               existing == item.data;
       })) {
     return;
   }
@@ -96,8 +107,12 @@ void install() {
   for (const entry &item : entries) {
     const std::filesystem::path target = folder / item.name;
     std::string existing;
-    if ((!utils::io::read_file(target, &existing) || existing != item.data) &&
-        !utils::io::write_file(target, std::string(item.data))) {
+    const bool exists = utils::io::read_file(target, &existing);
+    // Without a new version, a script that differs is the player's own work
+    const bool keep =
+        exists && (existing == item.data ||
+                   (same_version && !is_launcher_file(item.name)));
+    if (!keep && !utils::io::write_file(target, std::string(item.data))) {
       throw std::runtime_error("Failed to write " + target.string());
     }
     current.insert(item.name);

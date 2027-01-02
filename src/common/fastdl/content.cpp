@@ -17,6 +17,8 @@ namespace fastdl {
 namespace {
 constexpr size_t MAX_FILES = 20'000;
 constexpr size_t MAX_NAME_LENGTH = 200;
+// Far more than any mod or map, and small enough to add up without overflow
+constexpr uint64_t MAX_CONTENT_SIZE = 256ull * 1024 * 1024 * 1024;
 constexpr size_t HASH_CHUNK_SIZE = 1024 * 1024;
 
 std::string extension_of(const std::string_view name) {
@@ -106,6 +108,7 @@ read_manifest(const std::string_view json) {
 
   std::vector<content_file> files;
   std::unordered_set<std::string> names;
+  uint64_t total_size = 0;
   for (const rapidjson::Value &entry : doc.GetArray()) {
     if (!entry.IsArray() || entry.Size() < 3 || !entry[0].IsString() ||
         !entry[1].IsUint64() || !entry[2].IsString()) {
@@ -118,9 +121,11 @@ read_manifest(const std::string_view json) {
             {entry[2].GetString(), entry[2].GetStringLength()}),
     };
     if (!is_shareable(file.name) || !is_sha1(file.sha1) ||
+        file.size > MAX_CONTENT_SIZE - total_size ||
         !names.insert(utils::string::to_lower(file.name)).second) {
       return std::nullopt;
     }
+    total_size += file.size;
     files.push_back(std::move(file));
   }
   return files;

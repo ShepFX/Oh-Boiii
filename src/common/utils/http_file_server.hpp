@@ -12,6 +12,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 namespace utils::http {
 struct hosted_file {
@@ -41,8 +42,14 @@ public:
   void stop();
   bool is_running() const { return this->running_; }
 
-  // Keys are the request paths, without the leading slash
-  void publish(std::string name, hosted_file file);
+  // Replaces everything below the folder, so files that are gone are no
+  // longer served. Keys are relative to the folder, which is the start of the
+  // request path without the leading slash.
+  void publish_folder(const std::string &folder,
+                      std::unordered_map<std::string, hosted_file> files);
+  // Forgets every name that isn't below one of these folders
+  void keep_folders(const std::vector<std::string> &folders);
+  bool is_published(const std::string &name);
   // Answers "try again shortly" for this name until it's published
   void announce(const std::string &name);
   // Takes back an announcement, so players get "not found". Does nothing and
@@ -60,6 +67,12 @@ private:
     socket_t socket{};
     uint32_t address{};
     std::atomic_bool done{};
+    // Between requests, so it can make room for someone else
+    std::atomic_bool idle{};
+    // Of the time spent waiting for the client to take data, and what it took
+    // in that time
+    std::chrono::steady_clock::duration send_time{};
+    uint64_t sent{};
   };
 
   struct request {
@@ -85,10 +98,10 @@ private:
 
   void accept_connections();
   void serve(connection &client);
-  bool respond(socket_t socket, const request &request);
-  bool send_file(socket_t socket, std::string header, const hosted_file &file,
-                 uint64_t first, uint64_t length);
-  bool send_all(socket_t socket, std::string_view data);
+  bool respond(connection &client, const request &request);
+  bool send_file(connection &client, std::string header,
+                 const hosted_file &file, uint64_t first, uint64_t length);
+  bool send_all(connection &client, std::string_view data);
   void wait_for_bandwidth(size_t bytes);
 };
 } // namespace utils::http

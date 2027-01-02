@@ -436,7 +436,9 @@ public:
       handlers.errored = errored;
       handlers.disconnected = errored;
 
-      Discord_Initialize(DISCORD_APP_ID, &handlers, 1, nullptr);
+      // Nothing here takes invites, so no discord-<id>:// link that starts
+      // the exe is registered
+      Discord_Initialize(DISCORD_APP_ID, &handlers, 0, nullptr);
       send_loading_presence();
 
       scheduler::loop(Discord_RunCallbacks, scheduler::pipeline::async, 1s);
