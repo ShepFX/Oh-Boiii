@@ -3,10 +3,13 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 
-// Download progress and yes/no questions. The game's own menus show them, see
-// data/ui_scripts/downloads. If those aren't there to do so, such as during a
-// match or with -nouiscripts, the ImGui overlay does.
+// Download progress and yes/no questions. The game's own menus show progress,
+// see data/ui_scripts/downloads. If those aren't there to do so, such as during
+// a match or with -nouiscripts, the ImGui overlay does. Questions are only ever
+// shown and answered in the overlay: the menus share their Lua VM with whatever
+// mod is loaded, which must not be able to say yes for the player.
 namespace downloads_ui {
 struct download_state {
   bool active{false};
@@ -31,23 +34,32 @@ struct question {
   std::uint32_t id{};
   std::string title;
   std::string message;
-  // The menus highlight YES otherwise, which a stray Enter would accept
-  bool starts_on_no{};
+  // It can't be accepted right away, so a click meant for the game isn't a yes
+  bool answerable{};
 };
 
 // A new question replaces the current one, which counts as a "no"
-// It returns the question's ID.
+// It returns the question's ID. `starts_on_no` is no longer used, the overlay
+// has no button that a key press could accept.
 std::uint32_t show_confirmation(const std::string &title,
                                 const std::string &message,
                                 std::function<void()> on_yes,
                                 std::function<void()> on_no = {},
                                 bool starts_on_no = false);
 std::optional<question> get_question();
+// Not for anything a script can call
 void answer(std::uint32_t id, bool yes);
 
-// The game's menus call this each time they look for something to show, and say
-// whether they manage to show questions
-void native_ui_polled(bool can_ask);
+// Asks in a message box of its own and waits for the answer, for things scripts
+// do that can't be undone. After a "no" it stays quiet for a moment, so a
+// script can't keep asking.
+bool ask_now(const std::string &title, const std::string &message);
+
+// A name someone else chose, made fit to be quoted in a question
+std::string shown_name(std::string_view name);
+
+// The game's menus call this each time they look for progress to show
+void native_ui_polled();
 bool overlay_shows_progress();
 bool overlay_shows_question();
 } // namespace downloads_ui

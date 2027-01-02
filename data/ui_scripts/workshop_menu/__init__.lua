@@ -408,7 +408,7 @@ local function deleteSelected(menu)
   if ok then
     sel.installed = false
   end
-  flashInfo(menu, sel.id, ok and "Deleted." or "Delete failed.", "")
+  flashInfo(menu, sel.id, ok and "Deleted." or "Not deleted.", "")
   rebuildList(menu)
   return ok
 end

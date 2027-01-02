@@ -50,16 +50,22 @@ void gscr_int64_op(scriptInstance_t inst) {
   bool is_comparison = false;
   bool cmp_result = false;
 
+  // Unsigned numbers wrap around where signed ones are undefined
+  const uint64_t ua = static_cast<uint64_t>(a);
+  const uint64_t ub = static_cast<uint64_t>(b);
+  const bool valid_shift = b >= 0 && b < 64;
+
   if (op_str == "+")
-    result = a + b;
+    result = static_cast<int64_t>(ua + ub);
   else if (op_str == "-")
-    result = a - b;
+    result = static_cast<int64_t>(ua - ub);
   else if (op_str == "*")
-    result = a * b;
+    result = static_cast<int64_t>(ua * ub);
   else if (op_str == "/") {
-    result = (b != 0) ? a / b : 0;
+    // Dividing the lowest number by -1 doesn't fit and stops the game
+    result = b == 0 ? 0 : b == -1 ? static_cast<int64_t>(0 - ua) : a / b;
   } else if (op_str == "%") {
-    result = (b != 0) ? a % b : 0;
+    result = (b == 0 || b == -1) ? 0 : a % b;
   } else if (op_str == "&")
     result = a & b;
   else if (op_str == "|")
@@ -69,13 +75,13 @@ void gscr_int64_op(scriptInstance_t inst) {
   else if (op_str == "~")
     result = ~a;
   else if (op_str == "<<")
-    result = a << b;
+    result = valid_shift ? static_cast<int64_t>(ua << b) : 0;
   else if (op_str == ">>")
-    result = a >> b;
+    result = valid_shift ? a >> b : (a < 0 ? -1 : 0);
   else if (op_str == "++")
-    result = a + 1;
+    result = static_cast<int64_t>(ua + 1);
   else if (op_str == "--")
-    result = a - 1;
+    result = static_cast<int64_t>(ua - 1);
   else if (op_str == ">") {
     is_comparison = true;
     cmp_result = a > b;
@@ -129,7 +135,10 @@ void gscr_int64_max(scriptInstance_t inst) {
 
 void gscr_int64_abs(scriptInstance_t inst) {
   const int64_t a = parse_int64_arg(inst, 0);
-  push_string(inst, std::to_string(a < 0 ? -a : a).c_str());
+  // The lowest number has no positive counterpart and stays as it is
+  const int64_t result =
+      a < 0 ? static_cast<int64_t>(0 - static_cast<uint64_t>(a)) : a;
+  push_string(inst, std::to_string(result).c_str());
 }
 
 void gscr_int64_clamp(scriptInstance_t inst) {

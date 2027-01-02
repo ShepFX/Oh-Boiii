@@ -40,7 +40,7 @@ CoD.OverlayUtility.AddSystemOverlay("ResetGobbleGumsConfirmation", {
                 else
                   LuaUtils.UI_ShowErrorMessageDialog(
                     controller,
-                    "Could not reset GobbleGums. Return to the Zombies menu and try again."
+                    "GobbleGums were not reset. If you didn't cancel it, return to the Zombies menu and try again."
                   )
                 end
               end,

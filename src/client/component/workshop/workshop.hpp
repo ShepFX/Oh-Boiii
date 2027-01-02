@@ -20,6 +20,10 @@ bool are_xzones_loading();
 
 int get_workshop_retry_attempts();
 
+// The IDs and folder names of mods and maps are chosen by whoever made them,
+// and end up in file paths
+bool is_safe_id(const std::string_view &id);
+
 std::string get_mod_publisher_id();
 std::string get_mod_resized_name();
 bool has_mod(const std::string_view &pub_id);
@@ -144,6 +148,10 @@ struct download_job {
   // Asked before it's installed. Counts as cancelled if it returns false.
   std::function<bool(const std::filesystem::path &folder)> accept{};
 };
+
+// The DLLs and other program files in a folder
+std::vector<std::string>
+find_program_files(const std::filesystem::path &folder);
 
 // Deletes downloads that nobody continued for two weeks
 void remove_old_downloads();

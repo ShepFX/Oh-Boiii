@@ -4,6 +4,7 @@
 #include "mod_previews.hpp"
 #include "scheduler.hpp"
 
+#include <component/downloads_ui.hpp>
 #include <component/lua/lua_state.hpp>
 #include <component/workshop/workshop.hpp>
 
@@ -51,6 +52,8 @@ struct request {
   std::filesystem::path folder;
 };
 constexpr size_t MAX_WORKERS = 2;
+// Scripts can ask for any name, and each one stays until the game closes
+constexpr size_t MAX_PREVIEWS = 4096;
 std::condition_variable request_added;
 std::deque<request> requests;
 size_t workers = 0;
@@ -181,9 +184,17 @@ void work() {
   }
 }
 
-// Needs the lock on previews_mutex
-void request_download(const std::string &ugc_name,
-                      const std::filesystem::path &folder = {}) {
+// Needs the lock on previews_mutex. The name becomes part of file paths, so
+// there is no preview for one that isn't safe for that.
+preview *request_download(const std::string &ugc_name,
+                          const std::filesystem::path &folder = {}) {
+  const previewMap_t::iterator known = previews.find(ugc_name);
+  if (known != previews.end()) {
+    return known->second.get();
+  }
+  if (previews.size() >= MAX_PREVIEWS || !workshop::is_safe_id(ugc_name)) {
+    return nullptr;
+  }
   std::unique_ptr<preview> &entry = previews[ugc_name];
   if (!entry) {
     entry = std::make_unique<preview>();
@@ -196,6 +207,7 @@ void request_download(const std::string &ugc_name,
     }
     request_added.notify_one();
   }
+  return entry.get();
 }
 
 void load_texture(const std::string &ugc_name, preview &entry) {
@@ -253,14 +265,13 @@ luaReturnCount_e get_preview_image(lua_State *luaVM) {
   const char *ugc_name = lua_tostring(luaVM, 1);
   if (ugc_name && ugc_name[0]) {
     std::scoped_lock lock(previews_mutex);
-    request_download(ugc_name);
-    preview &entry = *previews[ugc_name];
-    if (entry.state == preview_state::downloaded) {
-      load_texture(ugc_name, entry);
+    preview *entry = request_download(ugc_name);
+    if (entry && entry->state == preview_state::downloaded) {
+      load_texture(ugc_name, *entry);
     }
-    if (entry.state == preview_state::ready) {
-      lua_pushstring(luaVM, entry.image_name);
-      lua_pushnumber(luaVM, entry.aspect);
+    if (entry && entry->state == preview_state::ready) {
+      lua_pushstring(luaVM, entry->image_name);
+      lua_pushnumber(luaVM, entry->aspect);
       return luaReturnCount_e::TWO;
     }
   }
@@ -283,6 +294,16 @@ luaReturnCount_e delete_mod(lua_State *luaVM) {
             std::string_view(mod->get().absolutePathZoneFiles);
         if (folder.filename() == "zone") {
           folder = folder.parent_path();
+        }
+        // Any script can get here, so the player has the last word
+        if (!downloads_ui::ask_now(
+                "Delete mod?",
+                std::format("Delete the mod \"{}\" from your PC?\n\n{}",
+                            downloads_ui::shown_name(
+                                std::string_view(mod->get().title)),
+                            folder.string()))) {
+          lua_pushboolean(luaVM, hfalse);
+          return luaReturnCount_e::ONE;
         }
         if (launcher::workshop_remove_by_path(folder, error)) {
           lua_pushnil(luaVM);

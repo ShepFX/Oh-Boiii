@@ -54,19 +54,6 @@ std::string find_workshop_id(const fastdl::server_item &item) {
   return {};
 }
 
-std::vector<std::string> find_libraries(const std::filesystem::path &folder) {
-  std::vector<std::string> libraries;
-  std::error_code ec;
-  for (std::filesystem::recursive_directory_iterator it(folder, ec), end;
-       !ec && it != end; it.increment(ec)) {
-    const std::string name = it->path().filename().string();
-    if (fastdl::is_library(name) || fastdl::has_program_code(it->path())) {
-      libraries.push_back(name);
-    }
-  }
-  return libraries;
-}
-
 download_result download(const join_download_ptr &job,
                          const fastdl::server_item &item) {
   const std::stop_token stop = job->stop.get_token();
@@ -76,7 +63,7 @@ download_result download(const join_download_ptr &job,
   download_job request{find_workshop_id(item), item.type, &cancel, nullptr, {}};
   request.destination = server_downloads_folder(item.type);
   request.accept = [&](const std::filesystem::path &folder) {
-    const std::vector<std::string> libraries = find_libraries(folder);
+    const std::vector<std::string> libraries = find_program_files(folder);
     return libraries.empty() ||
            fastdl::ask_about_libraries(libraries, job->title, stop);
   };
@@ -184,6 +171,20 @@ void run(const join_download_ptr &job) {
                   scheduler::pipeline::main);
 }
 } // namespace
+
+std::vector<std::string>
+find_program_files(const std::filesystem::path &folder) {
+  std::vector<std::string> libraries;
+  std::error_code ec;
+  for (std::filesystem::recursive_directory_iterator it(folder, ec), end;
+       !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (fastdl::is_library(name) || fastdl::has_program_code(it->path())) {
+      libraries.push_back(name);
+    }
+  }
+  return libraries;
+}
 
 bool is_installed(const fastdl::server_item &item) {
   return item.type == game::ZoneType::MOD ? has_mod(item.name)

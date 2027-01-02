@@ -105,6 +105,43 @@ void queue_dlc_popup(const std::string_view &mapname) {
   dlc_cv.notify_one();
 }
 
+bool is_safe_id(const std::string_view &id) {
+  constexpr size_t MAX_ID_LENGTH = 64;
+  const auto is_allowed = [](const char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' ||
+           c == ' ';
+  };
+  // The last check also rules out the names Windows keeps for devices
+  return id.size() <= MAX_ID_LENGTH && !id.starts_with('.') &&
+         !id.starts_with(' ') && std::ranges::all_of(id, is_allowed) &&
+         fastdl::is_safe_name(id);
+}
+
+namespace {
+// An item without an ID would count as the player's own scripts, so one that
+// can't be used is replaced rather than dropped
+void set_publisher_id(game::ugc::UGCItem *item, const char *id) {
+  std::string safe = id;
+  if (!is_safe_id(safe)) {
+    const char *zone_folder = item->absolutePathZoneFiles;
+    const std::filesystem::path folder = fastdl::content_root(zone_folder);
+    safe = folder.filename().string();
+    if (!is_safe_id(safe)) {
+      safe = std::format("item_{:016x}",
+                         static_cast<uint64_t>(std::hash<std::string>{}(
+                             folder.generic_string())));
+    }
+    printf("[ Workshop ] The PublisherID in %s/workshop.json can't be used, "
+           "using \"%s\" instead\n",
+           zone_folder, safe.c_str());
+  }
+  utils::string::copy(item->publisherId, safe.c_str());
+  item->publisherIdInteger = std::strtoull(item->publisherId, nullptr, 10);
+  item->publisherIdHash = game::ugc::UGC_Hash(item->publisherId);
+}
+} // namespace
+
 bool has_mod(const std::string_view &pub_id) {
   for (uint32_t i = 0; i < game::ugc::modsPool.count; ++i) {
     const game::ugc::UGCItem *mod_data = &game::ugc::modsPool.data[i];
@@ -410,9 +447,7 @@ void load_workshop_data(game::ugc::UGCItem *item) {
       item->description,
       clean_description(doc["Description"].GetString()).c_str());
   utils::string::copy(item->internalName, doc["FolderName"].GetString());
-  utils::string::copy(item->publisherId, doc["PublisherID"].GetString());
-  item->publisherIdInteger = std::strtoull(item->publisherId, nullptr, 10);
-  item->publisherIdHash = game::ugc::UGC_Hash(item->publisherId);
+  set_publisher_id(item, doc["PublisherID"].GetString());
 }
 
 void populate_workshop_paths(game::ugc::UGCItem *item,
@@ -622,11 +657,7 @@ void supplement_ugc_from_workshop(game::ZoneType zoneType) {
                           doc["FolderName"].GetString());
     }
     if (doc.HasMember("PublisherID") && doc["PublisherID"].IsString()) {
-      utils::string::copy(ugc_data->publisherId,
-                          doc["PublisherID"].GetString());
-      ugc_data->publisherIdInteger =
-          std::strtoull(ugc_data->publisherId, nullptr, 10);
-      ugc_data->publisherIdHash = game::ugc::UGC_Hash(ugc_data->publisherId);
+      set_publisher_id(ugc_data, doc["PublisherID"].GetString());
     }
     ++count;
 

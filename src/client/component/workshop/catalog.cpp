@@ -55,6 +55,9 @@ std::atomic<uint64_t> catalog_request{0};
 std::chrono::steady_clock::time_point catalog_failed_at{};
 std::unordered_map<std::string, uint64_t> known_sizes;
 
+// Each busy one has a thread of its own
+constexpr size_t MAX_BUSY_PREVIEWS = 64;
+constexpr size_t MAX_FAILED_PREVIEWS = 4096;
 std::mutex preview_mutex;
 std::unordered_set<std::string> preview_busy;
 std::unordered_set<std::string> preview_failed;
@@ -205,13 +208,43 @@ std::vector<item_details> fetch_page(int page, const std::string_view &query,
   return {};
 }
 
+// An empty path if the ID can't be part of one
 std::filesystem::path preview_path(const std::string_view &id) {
+  if (!is_safe_id(id)) {
+    return {};
+  }
   return game::get_appdata_path() / "workshop_previews" /
          std::format("{}.png", id);
 }
 
+// Scripts can ask for a preview, which mustn't let them reach any server they
+// like. These are the hosts Steam keeps its pictures on.
+bool is_steam_image_url(const std::string_view &url) {
+  constexpr std::string_view scheme = "https://";
+  if (url.size() > 512 || !url.starts_with(scheme) ||
+      !std::ranges::all_of(url, [](const unsigned char c) {
+        return c > 0x20 && c < 0x7f && c != '\\' && c != '"';
+      })) {
+    return false;
+  }
+  const std::string_view rest = url.substr(scheme.size());
+  const std::string host = utils::string::to_lower(
+      std::string(rest.substr(0, rest.find_first_of("/?#"))));
+  // This leaves out ports and user names too
+  if (!std::ranges::all_of(host, [](const char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||
+               c == '-';
+      })) {
+    return false;
+  }
+  return host.ends_with(".steamusercontent.com") ||
+         host.ends_with(".steamstatic.com") ||
+         host == "steamuserimages-a.akamaihd.net" ||
+         host == "steamcdn-a.akamaihd.net";
+}
+
 bool has_preview(const std::string_view &id) {
-  return utils::io::file_size(preview_path(id).string()) > 16;
+  return is_safe_id(id) && utils::io::file_size(preview_path(id).string()) > 16;
 }
 
 bool is_engine_image(const std::string_view &body) {
@@ -269,6 +302,9 @@ bool save_preview(const std::string_view &id, const std::string &data) {
     }
 
     const std::filesystem::path path = preview_path(id);
+    if (path.empty()) {
+      return false;
+    }
     std::filesystem::path temp = path;
     temp += ".tmp";
     if (!utils::io::write_file(temp, png)) {
@@ -322,8 +358,12 @@ bool download_preview(const std::string &id, const std::string &url) {
                                url.find('?') == std::string::npos ? "?" : "&"));
     urls.push_back(url);
   }
-  urls.push_back(std::format(
-      "https://steamcommunity.com/sharedfiles/filedetails/?id={}", id));
+  // Only Steam's own items have a page there
+  const bool has_page = utils::string::is_numeric(id);
+  if (has_page) {
+    urls.push_back(std::format(
+        "https://steamcommunity.com/sharedfiles/filedetails/?id={}", id));
+  }
 
   for (size_t i = 0; i < urls.size(); ++i) {
     const std::optional<std::string> body =
@@ -335,7 +375,7 @@ bool download_preview(const std::string &id, const std::string &url) {
         }
       } else {
         const std::string image = og_image(*body);
-        if (!image.empty() && i + 1 == urls.size()) {
+        if (has_page && i + 1 == urls.size() && is_steam_image_url(image)) {
           urls.push_back(image + "?imw=512&ima=fit&impolicy=Letterbox");
           urls.push_back(image);
         }
@@ -469,11 +509,18 @@ catalog_status get_catalog_status() {
   return status;
 }
 
-void request_preview(const std::string_view &id, const std::string_view &url) {
-  if (!id.empty() && !has_preview(id)) {
+void request_preview(const std::string_view &id,
+                     const std::string_view &wanted_url) {
+  if (is_safe_id(id) && !has_preview(id)) {
+    const std::string_view url =
+        is_steam_image_url(wanted_url) ? wanted_url : std::string_view{};
     {
       std::scoped_lock lock(preview_mutex);
+      if (preview_failed.size() >= MAX_FAILED_PREVIEWS) {
+        preview_failed.clear();
+      }
       if (preview_failed.contains(std::string(id)) ||
+          preview_busy.size() >= MAX_BUSY_PREVIEWS ||
           !preview_busy.insert(std::string(id)).second) {
         return;
       }
@@ -508,7 +555,7 @@ void request_preview(const std::string_view &id, const std::string_view &url) {
 
 void set_preview_cover(const std::string_view &id) {
   std::scoped_lock lock(preview_mutex);
-  cover_id = id;
+  cover_id = is_safe_id(id) ? id : std::string_view{};
 }
 
 class catalog final : public client_component {

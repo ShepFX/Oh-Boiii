@@ -62,9 +62,10 @@ struct component final : generic_component {
 
   void post_unpack() override {
 
-    register_builtin("say", gscr_say, 1);
-    register_builtin("tell", gscr_tell::func, 2);
-    register_builtin("tell", gscr_tell::method, 1);
+    // These send as the server, which client scripts aren't
+    register_builtin(SCRIPTINSTANCE_SERVER, "say", gscr_say, 1);
+    register_builtin(SCRIPTINSTANCE_SERVER, "tell", gscr_tell::func, 2);
+    register_builtin(SCRIPTINSTANCE_SERVER, "tell", gscr_tell::method, 1);
   }
 };
 } // namespace chat

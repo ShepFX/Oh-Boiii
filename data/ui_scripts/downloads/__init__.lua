@@ -1,5 +1,7 @@
--- Shows download progress and yes/no questions in the menus. The client keeps
--- track of both, so they come back after loading a mod restarts the menus.
+-- Shows download progress in the menus. The client keeps track of it, so it
+-- comes back after loading a mod restarts the menus. The client's yes/no
+-- questions are not shown here: it draws and answers those itself, so that no
+-- script can answer for the player.
 
 if Engine.GetCurrentMap() ~= "core_frontend" or type(game.polldownloads) ~= "function" then
   return
@@ -29,7 +31,6 @@ local TEXT_FONT = "fonts/RefrigeratorDeluxe-Regular.ttf"
 local TITLE_FONT = "fonts/UnitedSansSmCdMd.ttf"
 local MAX_TITLE_LENGTH = 30
 local MAX_STATUS_LENGTH = 52
-local QUESTION_OVERLAY = "ClientQuestion"
 
 local function shorten(text, maxLength)
   text = (text or ""):gsub("%^%d", "")
@@ -189,66 +190,6 @@ local function updatePanel(root, state)
   panel.cancelButton:setAlpha(state.cancellable and 1 or 0)
 end
 
--- The menu in front, which is the one that can open an overlay
-local function findTopMenu(root)
-  local top = nil
-  local child = root:getFirstChild()
-  while child do
-    if child.menuName and not child.occludedBy then
-      top = child
-    end
-    child = child:getNextSibling()
-  end
-  return top
-end
-
-local function openQuestion(root, controller, id, title, message, startsOnNo)
-  local menu = findTopMenu(root)
-  if not menu then
-    return false
-  end
-
-  local function button(text, yes, selected)
-    return {
-      models = { displayText = text },
-      properties = {
-        selectIndex = selected,
-        action = function(_, _, actionController, _, overlay)
-          game.answerquestion(id, yes)
-          GoBack(overlay, actionController)
-        end,
-      },
-    }
-  end
-
-  CoD.OverlayUtility.AddSystemOverlay(QUESTION_OVERLAY, {
-    -- The compact one has no room for more than three lines of text
-    menuName = "SystemOverlay_Full",
-    title = title,
-    description = message,
-    categoryType = CoD.OverlayUtility.OverlayTypes.GenericMessage,
-    [CoD.OverlayUtility.GoBackPropertyName] = CoD.OverlayUtility.DefaultGoBack,
-    listDatasource = function()
-      DataSources.ClientQuestionList = DataSourceHelpers.ListSetup("ClientQuestionList", function()
-        return { button("YES", true, not startsOnNo), button("NO", false, startsOnNo) }
-      end, true)
-      return "ClientQuestionList"
-    end,
-  })
-
-  local overlay = CoD.OverlayUtility.CreateOverlay(controller, menu, QUESTION_OVERLAY) or findTopMenu(root)
-  if not overlay or overlay == menu then
-    return false
-  end
-  root.questionOverlay = overlay
-  -- Backing out means no. This does nothing if a button was used.
-  LUI.OverrideFunction_CallOriginalSecond(overlay, "close", function()
-    root.questionOverlay = nil
-    game.answerquestion(id, false)
-  end)
-  return true
-end
-
 local controller = Engine.GetPrimaryController()
 -- The menus are on the first one. The others are for players in a match.
 local ROOT_NAMES = { "UIRootFull", "UIRoot" .. controller }
@@ -277,8 +218,6 @@ local function findMenuRoot()
   return first
 end
 
-local handledQuestion = nil
-local canAsk = true
 local failed = false
 
 local function printLine(text)
@@ -286,34 +225,7 @@ local function printLine(text)
 end
 
 local function update(root)
-  -- When a question can't be shown here, the client shows it another way
-  local state = game.polldownloads(canAsk)
-  updatePanel(root, state)
-
-  if root.questionOverlay and state.question_id ~= handledQuestion then
-    -- It was answered or called off somewhere else
-    GoBack(root.questionOverlay, controller)
-    root.questionOverlay = nil
-  end
-
-  if not state.question_id then
-    canAsk = true
-  elseif state.question_id ~= handledQuestion then
-    handledQuestion = state.question_id
-    local ok, opened = pcall(
-      openQuestion,
-      root,
-      controller,
-      state.question_id,
-      state.question_title,
-      state.question_message,
-      state.question_starts_on_no
-    )
-    canAsk = ok and opened
-    if not ok then
-      printLine("Could not show a question: " .. tostring(opened))
-    end
-  end
+  updatePanel(root, game.polldownloads())
 end
 
 -- On the UI root, so it stays while menus open and close

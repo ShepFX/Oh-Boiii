@@ -35,6 +35,12 @@ using namespace game::lua::hks;
 using namespace ui_scripting;
 
 template <typename F> luaReturnCount_e call(lua_State *luaVM, F f) {
+  // The arguments are read from the UI's Lua state and the results go there,
+  // whichever state the library was opened in
+  if (luaVM != *primary_luaVM) {
+    hksi_luaL_error(luaVM, "This function is only for UI scripts");
+    return luaReturnCount_e::NONE;
+  }
   try {
     const arguments results = wrap_function(f)(get_return_values());
     for (const script_value &result : results) {
@@ -298,15 +304,25 @@ luaReturnCount_e cookgobblegumrecipe(lua_State *luaVM) {
               });
 }
 
+// The resets can't be undone, and a mod's scripts can call them as well as our
+// own menus can. So the player confirms each one outside of the menus.
 luaReturnCount_e resetgobblegums(lua_State *luaVM) {
   return call(luaVM, [](const game::ControllerIndex_t controller) -> bool {
-    return currency::reset_gobblegums(controller);
+    return downloads_ui::ask_now(
+               "Reset GobbleGums?",
+               "Reset every Mega GobbleGum you've earned to zero?\n\n"
+               "This can't be undone.") &&
+           currency::reset_gobblegums(controller);
   });
 }
 
 luaReturnCount_e resetblackmarket(lua_State *luaVM) {
   return call(luaVM, [](const game::ControllerIndex_t controller) -> bool {
-    return currency::reset_black_market(controller);
+    return downloads_ui::ask_now(
+               "Reset Black Market?",
+               "Lock every Black Market item you've collected again?\n\n"
+               "This can't be undone.") &&
+           currency::reset_black_market(controller);
   });
 }
 
@@ -314,7 +330,12 @@ luaReturnCount_e resetprogress(lua_State *luaVM) {
   return call(
       luaVM,
       [](const game::ControllerIndex_t controller, const bool zombies) -> bool {
-        return currency::reset_progress(controller, zombies);
+        return downloads_ui::ask_now(
+                   "Reset progress?",
+                   std::format("Wipe all of your {} progress, items and "
+                               "currencies?\n\nThis can't be undone.",
+                               zombies ? "Zombies" : "Multiplayer")) &&
+               currency::reset_progress(controller, zombies);
       });
 }
 
@@ -425,10 +446,11 @@ luaReturnCount_e getworkshopdownload(lua_State *luaVM) {
   });
 }
 
-// What the downloads UI script should show right now
+// What the downloads UI script should show right now. Questions aren't part
+// of it, scripts have no say in those.
 luaReturnCount_e polldownloads(lua_State *luaVM) {
-  return call(luaVM, [](const bool can_ask) -> table {
-    downloads_ui::native_ui_polled(can_ask);
+  return call(luaVM, []() -> table {
+    downloads_ui::native_ui_polled();
     table row{};
     const downloads_ui::download_state state = downloads_ui::get_state();
     row.set("active", state.active && !state.hidden);
@@ -440,25 +462,12 @@ luaReturnCount_e polldownloads(lua_State *luaVM) {
     row.set("speed", static_cast<double>(state.speed_bps));
     row.set("eta", state.eta_seconds);
     row.set("cancellable", static_cast<bool>(state.on_cancel));
-    if (const std::optional<downloads_ui::question> question =
-            downloads_ui::get_question()) {
-      row.set("question_id", static_cast<int32_t>(question->id));
-      row.set("question_title", question->title);
-      row.set("question_message", question->message);
-      row.set("question_starts_on_no", question->starts_on_no);
-    }
     return row;
   });
 }
 
 luaReturnCount_e canceldownload(lua_State *luaVM) {
   return call(luaVM, [] { downloads_ui::cancel(); });
-}
-
-luaReturnCount_e answerquestion(lua_State *luaVM) {
-  return call(luaVM, [](const int32_t id, const bool yes) {
-    downloads_ui::answer(static_cast<uint32_t>(id), yes);
-  });
 }
 
 luaReturnCount_e offercustommap(lua_State *luaVM) {
@@ -575,6 +584,23 @@ luaReturnCount_e isworkshopinstalled(lua_State *luaVM) {
 
 luaReturnCount_e deleteworkshopitem(lua_State *luaVM) {
   return call(luaVM, [](const std::string &id) -> bool {
+    const std::vector<workshop::installed_item> items =
+        workshop::list_installed();
+    const auto item = std::ranges::find_if(
+        items, [&id](const workshop::installed_item &installed) {
+          return installed.id == id || installed.folder == id;
+        });
+    if (item == items.end()) {
+      toast::error("Workshop", "Item is not installed.");
+      return false;
+    }
+    // Any script can get here, so the player has the last word
+    if (!downloads_ui::ask_now(
+            "Delete workshop item?",
+            std::format("Delete \"{}\" from your PC?\n\n{}",
+                        downloads_ui::shown_name(item->title), item->path))) {
+      return false;
+    }
     std::string error;
     const bool ok = workshop::delete_installed(id, error);
     if (ok)
@@ -899,7 +925,6 @@ public:
                                   getworkshopdownload>(),
         lua_state::luaL_LoggedReg<"game", "polldownloads", polldownloads>(),
         lua_state::luaL_LoggedReg<"game", "canceldownload", canceldownload>(),
-        lua_state::luaL_LoggedReg<"game", "answerquestion", answerquestion>(),
         lua_state::luaL_LoggedReg<"game", "offercustommap", offercustommap>(),
         lua_state::luaL_LoggedReg<"game", "queueworkshopitem",
                                   queueworkshopitem>(),

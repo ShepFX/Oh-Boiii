@@ -23,6 +23,45 @@ constexpr uint32_t PROTECTED_DVAR_FLAGS = static_cast<uint32_t>(
     dvarFlags_e::USERINFO | dvarFlags_e::LATCH | dvarFlags_e::ROM |
     dvarFlags_e::INIT | dvarFlags_e::CHEAT);
 
+// What a server may not set on its players, whatever the flags say: settings
+// that decide what gets downloaded or run, what is sent to others, or what
+// the player owns. A '*' at the end stands for any name that starts this way.
+constexpr std::string_view PROTECTED_DVARS[] = {
+    "cl_www*",
+    "sv_*",
+    "fs_*",
+    "net_*",
+    "rcon*",
+    "password",
+    "friends_*",
+    "nat_*",
+    "workshop_*",
+    "loot_*",
+    "cg_free_distill*",
+    "cg_paid_distills",
+    "cg_last_divinium_award",
+    "name",
+    "clan*",
+    "logfile",
+    "g_log",
+    "developer",
+    "mapname",
+    "ui_mapname",
+    "voice_input_device",
+    "cl_connected_to_dedi",
+    "quickmatch_active",
+};
+
+bool is_protected_dvar(const std::string_view name) {
+  const std::string lowered = utils::string::to_lower(std::string(name));
+  return std::ranges::any_of(
+      PROTECTED_DVARS, [&lowered](const std::string_view &entry) {
+        return entry.ends_with('*')
+                   ? lowered.starts_with(entry.substr(0, entry.size() - 1))
+                   : lowered == entry;
+      });
+}
+
 constexpr uint32_t ARCHIVE_FLAG = static_cast<uint32_t>(dvarFlags_e::ARCHIVE);
 
 struct server_dvar_original {
@@ -89,7 +128,8 @@ void handle_unknown_server_command() {
   const char *name = args->argv[nesting][1];
   const char *value = args->argv[nesting][2];
   EngineDependentDvarMut dvar = Dvar_FindVar(name);
-  if (!dvar || (dvar.flags()._raw & PROTECTED_DVAR_FLAGS)) {
+  if (!dvar || (dvar.flags()._raw & PROTECTED_DVAR_FLAGS) ||
+      is_protected_dvar(name)) {
     return;
   }
   const bool archived = dvar.flags()._raw & ARCHIVE_FLAG;

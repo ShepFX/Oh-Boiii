@@ -140,7 +140,8 @@ struct component final : generic_component {
     register_builtin("jsonvalid", gscr_jsonvalid, 1);
     register_builtin("jsonparse", gscr_jsonparse, 2);
     register_builtin("jsonset", gscr_jsonset, 3);
-    register_builtin("jsondump", gscr_jsondump, 2);
+    // It writes a file, which client scripts can't, see io/fs.cpp
+    register_builtin(SCRIPTINSTANCE_SERVER, "jsondump", gscr_jsondump, 2);
   }
 };
 } // namespace json

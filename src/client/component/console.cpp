@@ -1554,7 +1554,8 @@ void print_warning(const std::string_view &msg) {
 
 std::string concat_string_args(lua_State *s, hksInt32 firstIndex = 1) {
   std::string text;
-  for (hksInt32 i = firstIndex; i <= lua_gettop(s); ++i) {
+  // There is no text to get from a table or a function
+  for (hksInt32 i = firstIndex; i <= lua_gettop(s) && lua_isstring(s, i); ++i) {
     text += lua_tostring(s, i);
   }
   return text;

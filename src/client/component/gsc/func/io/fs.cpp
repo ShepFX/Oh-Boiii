@@ -187,17 +187,22 @@ struct component final : generic_component {
 
   void post_unpack() override {
 
-    // File I/O
-    register_builtin("writefile", gscr_writefile, 2, 3);
-    register_builtin("readfile", gscr_readfile, 1);
-    register_builtin("appendfile", gscr_appendfile, 2);
-    register_builtin("fileexists", gscr_fileexists, 1);
-    register_builtin<2>({"removefile", "rm"}, gscr_rm, 1, 2);
-    register_builtin<2>({"rmdir", "removedirectory"}, gscr_removedirectory, 1);
-    register_builtin("filesize", gscr_filesize, 1);
-    register_builtin<2>({"mkdir", "createdirectory"}, gscr_createdirectory, 1);
-    register_builtin("directoryexists", gscr_directoryexists, 1);
-    register_builtin("ls", gscr_ls, 1, 3);
+    // File I/O. Not for client scripts: those come from whatever server the
+    // player joins, which has no business with files on the player's PC.
+    const scriptInstance_t inst = SCRIPTINSTANCE_SERVER;
+    register_builtin(inst, "writefile", gscr_writefile, 2, 3);
+    register_builtin(inst, "readfile", gscr_readfile, 1);
+    register_builtin(inst, "appendfile", gscr_appendfile, 2);
+    register_builtin(inst, "fileexists", gscr_fileexists, 1);
+    register_builtin(inst, "removefile", gscr_rm, 1, 2);
+    register_builtin(inst, "rm", gscr_rm, 1, 2);
+    register_builtin(inst, "rmdir", gscr_removedirectory, 1);
+    register_builtin(inst, "removedirectory", gscr_removedirectory, 1);
+    register_builtin(inst, "filesize", gscr_filesize, 1);
+    register_builtin(inst, "mkdir", gscr_createdirectory, 1);
+    register_builtin(inst, "createdirectory", gscr_createdirectory, 1);
+    register_builtin(inst, "directoryexists", gscr_directoryexists, 1);
+    register_builtin(inst, "ls", gscr_ls, 1, 3);
   }
 };
 } // namespace fs

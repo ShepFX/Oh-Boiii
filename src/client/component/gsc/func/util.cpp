@@ -137,6 +137,7 @@ inline void impl(scriptInstance_t inst, const level::gentity_t *ent) {
         static_cast<ClientNum_t>(level::entity_index(ent));
     if (validate(clientNum)) {
       push(inst, clientNum);
+      return;
     }
   }
 

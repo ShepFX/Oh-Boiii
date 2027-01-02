@@ -188,9 +188,11 @@ void render_confirmation() {
                         ImVec4(0.95f, 0.52f, 0.10f, 1.f));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive,
                         ImVec4(0.70f, 0.35f, 0.04f, 1.f));
+  ImGui::BeginDisabled(!question->answerable);
   if (ImGui::Button("Yes", ImVec2(button_width, btn_h))) {
     downloads_ui::answer(question->id, true);
   }
+  ImGui::EndDisabled();
   ImGui::PopStyleColor(3);
 
   ImGui::SameLine();
@@ -358,7 +360,8 @@ void draw_overlay(IDXGISwapChain *swap_chain) {
       ImGui_ImplWin32_Init(desc.OutputWindow);
       ImGui_ImplDX11_Init(device, context);
 
-      // Hook WndProc so mouse/keyboard reach ImGui (needed for the Stop button)
+      // Hook WndProc so the mouse reaches ImGui. Keyboard and gamepad
+      // navigation stay off, so a key held for the game can't press a button.
       game_hwnd = desc.OutputWindow;
       original_wndproc = reinterpret_cast<WNDPROC>(SetWindowLongPtrA(
           game_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(wndproc_stub)));

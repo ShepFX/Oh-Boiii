@@ -8,10 +8,12 @@
 #include <component/scheduler.hpp>
 #include <component/toast.hpp>
 
+#include <server_browser/server_view.hpp>
 #include <utils/nt.hpp>
 #include <utils/string.hpp>
 
 #include <deque>
+#include <future>
 
 namespace workshop {
 namespace {
@@ -140,6 +142,37 @@ uint64_t size_on_disk(const std::filesystem::path &folder) {
   return total;
 }
 
+// Program files can do anything on the player's PC, so they decide. Waits for
+// their answer, or for the download to be cancelled.
+bool ask_about_program_files(const std::string &title,
+                             const std::vector<std::string> &files) {
+  std::string names;
+  for (size_t i = 0; i < std::min<size_t>(files.size(), 4); ++i) {
+    names += (i ? ", " : "") + server_browser::clean_text(files[i], 48);
+  }
+  if (files.size() > 4) {
+    names += std::format(" and {} more", files.size() - 4);
+  }
+
+  const auto answer = std::make_shared<std::promise<bool>>();
+  std::future<bool> future = answer->get_future();
+  const std::uint32_t question = downloads_ui::show_confirmation(
+      "Install program files?",
+      std::format("The workshop item \"{}\" comes with program files: {}\n\n"
+                  "These can do anything on your PC, so only continue if you "
+                  "trust whoever made it.",
+                  downloads_ui::shown_name(title), names),
+      [answer] { answer->set_value(true); },
+      [answer] { answer->set_value(false); }, true);
+  while (future.wait_for(100ms) != std::future_status::ready) {
+    if (cancel_requested) {
+      // Don't leave it on the screen after a cancel
+      downloads_ui::answer(question, false);
+    }
+  }
+  return future.get();
+}
+
 download_result run_download(const std::string_view &id, game::ZoneType type,
                              const bool show_overlay) {
   if (launcher_downloading.load()) {
@@ -178,6 +211,10 @@ download_result run_download(const std::string_view &id, game::ZoneType type,
     downloads_ui::update(state);
   };
   job.report({"Connecting to Steam..."});
+  job.accept = [&title](const std::filesystem::path &folder) {
+    const std::vector<std::string> files = find_program_files(folder);
+    return files.empty() || ask_about_program_files(title, files);
+  };
 
   const download_result result = download_item(job);
   downloads_ui::clear();
@@ -358,6 +395,8 @@ bool cancel_download() {
 namespace queue {
 namespace {
 constexpr size_t MAX_HISTORY = 20;
+// Scripts can add to the queue, and every item takes up disk space
+constexpr size_t MAX_PENDING = 64;
 
 std::mutex mutex;
 std::condition_variable cv;
@@ -429,7 +468,7 @@ bool add(const std::string_view &id, game::ZoneType type,
 
   {
     std::lock_guard lock(mutex);
-    if ((current && current->id == id) ||
+    if ((current && current->id == id) || pending.size() >= MAX_PENDING ||
         std::ranges::any_of(pending, by_id(id)))
       return false;
     pending.push_back({std::string(id), type,

@@ -261,6 +261,8 @@ player tell("Private message");
 
 `tell` supports both the normal function form and the entity method form.
 
+Both are for server scripts (GSC) only. Client scripts (CSC) don't have them.
+
 ## print, println and printf
 
 These write to the console/log. They do not send chat messages.
@@ -274,6 +276,10 @@ printf("score = %d", self.score);
 # File and data helpers
 
 All file helpers use paths relative to `boiii/scriptdata`.
+
+The helpers that read or write files, `jsondump` included, are for server
+scripts (GSC) only. Client scripts (CSC) come from whatever server a player
+joins, so they get no access to files on the player's PC.
 
 ## Text file helpers
 
@@ -460,6 +466,12 @@ Notes:
 - This is client-side. It does not change the server's own dvar value.
 - Sent dvars are tracked, and Oh-Boiii resets them when the script system shuts
   down so the client is not left with stale overrides from an old match.
+- The client ignores dvars that are protected by their flags (cheat, latched,
+  read-only, userinfo) and ones a server has no business changing: downloads
+  (`cl_www*`, `workshop_*`), networking and passwords (`net_*`, `nat_*`,
+  `rcon*`, `password`, `friends_*`), anything starting with `sv_`, `fs_` or
+  `loot_`, the saved Distill balances, the player's name and clan tag,
+  `mapname`/`ui_mapname`, and logging settings.
 
 ## noclip
 

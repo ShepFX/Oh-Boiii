@@ -73,7 +73,7 @@ CoD.OverlayUtility.AddSystemOverlay("ResetProgressConfirmation", {
               then
                 LuaUtils.UI_ShowErrorMessageDialog(
                   controller,
-                  "Could not reset your progress. Wait for your stats to load and try again."
+                  "Your progress was not reset. If you didn't cancel it, wait for your stats to load and try again."
                 )
                 return
               end

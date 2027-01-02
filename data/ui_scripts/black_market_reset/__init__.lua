@@ -66,7 +66,7 @@ CoD.OverlayUtility.AddSystemOverlay("ResetBlackMarketConfirmation", {
                 else
                   LuaUtils.UI_ShowErrorMessageDialog(
                     controller,
-                    "Could not reset the Black Market. Return to the Multiplayer menu and try again."
+                    "The Black Market was not reset. If you didn't cancel it, return to the Multiplayer menu and try again."
                   )
                 end
               end,

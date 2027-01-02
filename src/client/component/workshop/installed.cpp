@@ -164,6 +164,10 @@ void scan_root(const std::filesystem::path &root,
         item.path = entry.path().generic_string();
         if (doc) {
           item.id = json_string(*doc, {"PublisherID", "PublishedFileId"});
+          if (!is_safe_id(item.id)) {
+            // The folder's name is used instead
+            item.id.clear();
+          }
           item.title = json_string(*doc, {"Title", "FolderName"});
           item.description =
               clean_description(json_string(*doc, {"Description"}));
@@ -282,6 +286,8 @@ std::filesystem::path find_installed(const std::string_view &id) {
     if (item.id == id || item.folder == id)
       return item.path;
   }
+  if (!is_safe_id(id))
+    return {};
 
   // Called for every catalog row, so stop at the first KB instead of sizing
   // the whole folder
